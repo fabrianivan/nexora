@@ -3,13 +3,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, Info, Link2, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, CalendarPlus, Info, Link2, Pencil, Plus, ReceiptText, Sparkles, Trash2 } from 'lucide-react';
 import type { FiscalReconciliationItem } from '@/data/indonesiaTaxData';
 import { MULTI_COUNTRY_DATA } from '@/data/multiCountryTaxData';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { computeCit, FACILITY, fiscalOf, RETURN_FORM, STANDARD_RATE, type CreditLine } from '@/lib/cit';
 import { isUnresolved } from '@/lib/compliance';
+import { reconcileIndirectTaxByMonth } from '@/lib/vatReconciliation';
 import { money, pct } from '@/lib/format';
 import {
   Badge,
@@ -329,17 +330,51 @@ function ReconTab() {
 // ── VAT tab ──────────────────────────────────────────────────────────────
 function VatTab() {
   const ws = useWorkspace();
+  const ui = useUi();
+  const router = useRouter();
   const entity = ws.activeEntity;
   const country = entity.countryCode;
   const cfg = MULTI_COUNTRY_DATA[country];
   const vatName = cfg.indirectTaxName.split(' ')[0];
+  const liveVat = useMemo(
+    () => reconcileIndirectTaxByMonth(ws.compliance.documents, ws.findings, ws.compliance.reviews, entity.id, country),
+    [ws.compliance.documents, ws.findings, ws.compliance.reviews, entity.id, country],
+  );
   const blocked = ws.findings
-    .filter((f) => f.entityId === entity.id && (f.rule === 'TBTS' || f.rule === 'MISSING_TRADER') && ws.reviewOf(f.id).status !== 'dismissed')
+    .filter((f) => f.entityId === entity.id && (f.rule === 'TBTS' || f.rule === 'MISSING_TRADER' || f.rule === 'DUPLICATE_INVOICE' || f.rule === 'SELF_INVOICING') && ws.reviewOf(f.id).status !== 'dismissed')
     .map((f) => ({ f, doc: ws.compliance.documents.find((d) => d.doc.id === f.documentIds[0])?.doc }))
     .filter((x) => x.doc);
-  const blockedTotal = blocked.reduce((s, x) => s + (x.doc?.taxAmount.value ?? 0), 0);
+  const blockedTotal = liveVat.totalBlockedInputTax;
   const rows = cfg.monthlyMetrics;
   const last = rows[rows.length - 1];
+  const netPayable = Math.max(0, last.ppnKeluaran - last.ppnMasukan + blockedTotal);
+
+  const postVatPayment = () => {
+    if (netPayable <= 0) {
+      ui.toast('Tidak ada kurang bayar pajak tidak langsung untuk dijadwalkan.', 'info');
+      return;
+    }
+    const now = new Date();
+    const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, country === 'ID' ? 28 : 30));
+    const dueDate = nextMonth.toISOString().slice(0, 10);
+    const id = `PAY-${entity.id}-VAT-${Date.now().toString(36).toUpperCase()}`;
+    const taxType = `${vatName} Kurang Bayar Masa ${shortMonth(last.month)}`;
+    ws.setPayments([
+      {
+        id,
+        entityId: entity.id,
+        taxType,
+        kapKjs: country === 'ID' ? '411211-100' : cfg.authorityShort,
+        period: `Masa ${last.month}`,
+        amount: Math.round(netPayable),
+        dueDate,
+        status: 'Belum dibayar',
+      },
+      ...ws.payments,
+    ]);
+    ws.logAudit('CREATE_VAT_PAYMENT', `${taxType} · ${entity.legalName}`, `Kurang bayar ${money(netPayable, country)} (termasuk blokir ${money(blockedTotal, country)}).`);
+    ui.toast(`${taxType} ditambahkan ke Pembayaran.`, 'success', { label: 'Buka Pembayaran', onClick: () => router.push('/payments') });
+  };
 
   return (
     <div className="space-y-6">
@@ -348,7 +383,7 @@ function VatTab() {
         lead={
           <BandLead
             eyebrow={`${vatName} kurang bayar · ${shortMonth(last.month)}`}
-            title={money(Math.max(0, last.ppnKeluaran - last.ppnMasukan + blockedTotal), country)}
+            title={money(netPayable, country)}
             detail={blockedTotal ? 'Termasuk masukan yang diblokir mesin risiko' : 'Seluruh masukan dapat dikreditkan'}
             tone={blockedTotal ? 'danger' : 'warning'}
           />
@@ -360,24 +395,81 @@ function VatTab() {
             detail: `Masa ${shortMonth(last.month)}`,
           },
           {
-            label: `${vatName} masukan`,
-            value: money(last.ppnMasukan, country),
-            detail: `Masa ${shortMonth(last.month)}`,
+            label: `${vatName} masukan (inbox live)`,
+            value: money(liveVat.totalCreditableInputTax, country),
+            detail: `${liveVat.totalDocs} faktur · total ${money(liveVat.totalInputTax, country)}`,
           },
           {
             label: 'Masukan diblokir',
             value: money(blockedTotal, country),
-            detail: `${blocked.length} faktur berisiko`,
+            detail: `${liveVat.blockedDocumentIds.length} faktur berisiko`,
             tone: blockedTotal ? 'danger' : undefined,
           },
         ]}
       />
       {blocked.length > 0 && (
-        <Callout tone="danger" title={`${vatName} masukan dari ${blocked.length} faktur tidak dikreditkan`}>
+        <Callout tone="danger" title={`${vatName} masukan dari ${liveVat.blockedDocumentIds.length} faktur tidak dikreditkan`}>
           {blocked.map((b) => `${b.doc!.counterparty.value} (${money(b.doc!.taxAmount.value, country)})`).join(', ')} — menunggu keputusan atau sudah dikonfirmasi berisiko.{' '}
           <Link href="/cases" className="underline">Lihat kasus</Link>
         </Callout>
       )}
+      <Card>
+        <CardHeader
+          title={`Rekonsiliasi ${vatName} masukan dari dokumen (live)`}
+          description={`Dihitung langsung dari ${liveVat.totalDocs} faktur di Inbox Dokumen — otomatis memisahkan pajak masukan yang diblokir kasus TBTS, duplikasi, atau Missing Trader.`}
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={() => router.push('/documents')}>Buka Dokumen</Button>
+              <Button size="sm" variant="primary" icon={<ReceiptText />} onClick={postVatPayment} disabled={netPayable <= 0}>
+                Catat setor {vatName}
+              </Button>
+            </div>
+          }
+        />
+        {liveVat.months.length === 0 ? (
+          <CardBody>
+            <p className="text-xs text-ink-3">Belum ada faktur pajak masukan untuk entitas ini di Inbox Dokumen.</p>
+          </CardBody>
+        ) : (
+          <Table>
+            <THead>
+              <tr>
+                <TH>Periode</TH>
+                <TH align="right">Faktur</TH>
+                <TH align="right">DPP</TH>
+                <TH align="right">{vatName} masukan</TH>
+                <TH align="right">Diblokir risiko</TH>
+                <TH align="right">Dapat dikreditkan</TH>
+              </tr>
+            </THead>
+            <tbody>
+              {liveVat.months.map((m) => (
+                <TR key={m.monthKey}>
+                  <TD className="font-mono text-xs text-ink">{m.monthKey}</TD>
+                  <TD align="right" className="num">
+                    <span className="text-ink">{m.docCount}</span>
+                    {m.flaggedCount > 0 && <Badge tone="danger" className="ml-1.5">{m.flaggedCount} risiko</Badge>}
+                  </TD>
+                  <TD align="right" className="num">{money(m.taxableBase, country)}</TD>
+                  <TD align="right" className="num text-ink">{money(m.totalInputTax, country)}</TD>
+                  <TD align="right" className={cn('num', m.blockedInputTax ? 'text-danger-700 font-medium' : 'text-ink-4')}>
+                    {m.blockedInputTax ? `−${money(m.blockedInputTax, country)}` : '—'}
+                  </TD>
+                  <TD align="right" className="num text-success-700 font-medium">{money(m.creditableInputTax, country)}</TD>
+                </TR>
+              ))}
+              <tr className="bg-subtle border-t border-line font-medium">
+                <TD className="text-ink">Total inbox</TD>
+                <TD align="right" className="num text-ink">{liveVat.totalDocs}</TD>
+                <TD align="right" className="num text-ink">{money(liveVat.totalTaxableBase, country)}</TD>
+                <TD align="right" className="num text-ink">{money(liveVat.totalInputTax, country)}</TD>
+                <TD align="right" className="num text-danger-700">{liveVat.totalBlockedInputTax ? `−${money(liveVat.totalBlockedInputTax, country)}` : '—'}</TD>
+                <TD align="right" className="num text-success-700">{money(liveVat.totalCreditableInputTax, country)}</TD>
+              </tr>
+            </tbody>
+          </Table>
+        )}
+      </Card>
       <Card>
         <CardHeader title={`Rekapitulasi ${vatName} per masa`} description={cfg.filingFormName} />
         <Table>
@@ -413,59 +505,120 @@ function VatTab() {
 }
 
 // ── Withholding tax calculator ───────────────────────────────────────────
-const WHT_TYPES: Record<string, { id: string; label: string; rate: (o: { hasId: boolean; treaty: boolean }) => number; base?: number; basis: string; idToggle?: string; treatyToggle?: boolean }[]> = {
+const WHT_TYPES: Record<string, { id: string; label: string; kapKjs: string; rate: (o: { hasId: boolean; treaty: boolean }) => number; base?: number; basis: string; idToggle?: string; treatyToggle?: boolean }[]> = {
   ID: [
-    { id: 'pph23', label: 'PPh 23 — jasa teknik/manajemen/konsultan', rate: ({ hasId }) => (hasId ? 0.02 : 0.04), basis: 'Pasal 23 UU PPh; tarif 100% lebih tinggi tanpa NPWP', idToggle: 'Penerima punya NPWP' },
-    { id: 'pph4', label: 'PPh 4(2) — sewa tanah/bangunan', rate: () => 0.1, basis: 'PP 34/2017 — final 10%' },
-    { id: 'pph21', label: 'PPh 21 — bukan pegawai', rate: () => 0.05, base: 0.5, basis: 'PMK 168/2023 — DPP 50% × bruto, tarif Pasal 17 lapisan pertama' },
-    { id: 'pph26', label: 'PPh 26 — WPLN (royalti/jasa)', rate: ({ treaty }) => (treaty ? 0.1 : 0.2), basis: 'Pasal 26 UU PPh; tarif P3B dengan DGT', treatyToggle: true },
+    { id: 'pph23', label: 'PPh 23 — jasa teknik/manajemen/konsultan', kapKjs: '411124-104', rate: ({ hasId }) => (hasId ? 0.02 : 0.04), basis: 'Pasal 23 UU PPh; tarif 100% lebih tinggi tanpa NPWP', idToggle: 'Penerima punya NPWP' },
+    { id: 'pph4', label: 'PPh 4(2) — sewa tanah/bangunan', kapKjs: '411128-403', rate: () => 0.1, basis: 'PP 34/2017 — final 10%' },
+    { id: 'pph21', label: 'PPh 21 — bukan pegawai', kapKjs: '411121-100', rate: () => 0.05, base: 0.5, basis: 'PMK 168/2023 — DPP 50% × bruto, tarif Pasal 17 lapisan pertama' },
+    { id: 'pph26', label: 'PPh 26 — WPLN (royalti/jasa)', kapKjs: '411127-104', rate: ({ treaty }) => (treaty ? 0.1 : 0.2), basis: 'Pasal 26 UU PPh; tarif P3B dengan DGT', treatyToggle: true },
   ],
   SG: [
-    { id: 'svc', label: 'Section 12(7) — technical services', rate: () => 0.17, basis: 'ITA s.12(7) & s.45 — prevailing corporate rate' },
-    { id: 'roy', label: 'Royalty to non-resident', rate: ({ treaty }) => (treaty ? 0.08 : 0.1), basis: 'ITA s.12(7); reduced under DTA', treatyToggle: true },
-    { id: 'int', label: 'Interest to non-resident', rate: ({ treaty }) => (treaty ? 0.1 : 0.15), basis: 'ITA s.12(6)', treatyToggle: true },
+    { id: 'svc', label: 'Section 12(7) — technical services', kapKjs: 'IRAS-S45-SVC', rate: () => 0.17, basis: 'ITA s.12(7) & s.45 — prevailing corporate rate' },
+    { id: 'roy', label: 'Royalty to non-resident', kapKjs: 'IRAS-S45-ROY', rate: ({ treaty }) => (treaty ? 0.08 : 0.1), basis: 'ITA s.12(7); reduced under DTA', treatyToggle: true },
+    { id: 'int', label: 'Interest to non-resident', kapKjs: 'IRAS-S45-INT', rate: ({ treaty }) => (treaty ? 0.1 : 0.15), basis: 'ITA s.12(6)', treatyToggle: true },
   ],
   MY: [
-    { id: 'roy', label: 'Royalti — Seksyen 109', rate: ({ treaty }) => (treaty ? 0.08 : 0.1), basis: 'ITA 1967 s.109', treatyToggle: true },
-    { id: 'svc', label: 'Perkhidmatan — Seksyen 109B', rate: () => 0.1, basis: 'ITA 1967 s.109B' },
-    { id: 'int', label: 'Faedah — Seksyen 109', rate: ({ treaty }) => (treaty ? 0.1 : 0.15), basis: 'ITA 1967 s.109', treatyToggle: true },
+    { id: 'roy', label: 'Royalti — Seksyen 109', kapKjs: 'LHDN-CP37', rate: ({ treaty }) => (treaty ? 0.08 : 0.1), basis: 'ITA 1967 s.109', treatyToggle: true },
+    { id: 'svc', label: 'Perkhidmatan — Seksyen 109B', kapKjs: 'LHDN-CP37D', rate: () => 0.1, basis: 'ITA 1967 s.109B' },
+    { id: 'int', label: 'Faedah — Seksyen 109', kapKjs: 'LHDN-CP37', rate: ({ treaty }) => (treaty ? 0.1 : 0.15), basis: 'ITA 1967 s.109', treatyToggle: true },
   ],
   US: [
-    { id: 'fdap', label: 'FDAP income to foreign person', rate: ({ treaty }) => (treaty ? 0.1 : 0.3), basis: 'IRC §1442 — Form 1042-S; treaty rate with W-8BEN-E', treatyToggle: true },
-    { id: 'backup', label: 'Backup withholding (no TIN)', rate: ({ hasId }) => (hasId ? 0 : 0.24), basis: 'IRC §3406', idToggle: 'Penerima memberikan TIN (W-9)' },
+    { id: 'fdap', label: 'FDAP income to foreign person', kapKjs: 'IRS-1042S', rate: ({ treaty }) => (treaty ? 0.1 : 0.3), basis: 'IRC §1442 — Form 1042-S; treaty rate with W-8BEN-E', treatyToggle: true },
+    { id: 'backup', label: 'Backup withholding (no TIN)', kapKjs: 'IRS-945', rate: ({ hasId }) => (hasId ? 0 : 0.24), basis: 'IRC §3406', idToggle: 'Penerima memberikan TIN (W-9)' },
   ],
 };
 
 function WhtTab() {
   const ws = useWorkspace();
   const ui = useUi();
+  const router = useRouter();
+  const entity = ws.activeEntity;
   const country = ws.country;
   const types = WHT_TYPES[country];
   const [typeId, setTypeId] = useState(types[0].id);
+  const [counterparty, setCounterparty] = useState('');
+  const [period, setPeriod] = useState(`Masa ${new Date().toISOString().slice(0, 7)}`);
   const [gross, setGross] = useState(country === 'ID' ? 25_000_000 : 10_000);
   const [hasId, setHasId] = useState(true);
   const [treaty, setTreaty] = useState(true);
   const t = types.find((x) => x.id === typeId) ?? types[0];
   const base = gross * (t.base ?? 1);
   const rate = t.rate({ hasId, treaty });
-  const tax = base * rate;
+  const tax = Math.round(base * rate);
   React.useEffect(() => setTypeId(types[0].id), [country, types]);
+
+  const scheduleWht = () => {
+    if (tax <= 0) {
+      ui.toast('Nilai pajak dipotong adalah 0; tidak ada kewajiban setor.', 'info');
+      return;
+    }
+    const now = new Date();
+    const payDue = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + (country === 'SG' ? 2 : 1), country === 'ID' ? 10 : 15))
+      .toISOString()
+      .slice(0, 10);
+    const fileDue = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + (country === 'SG' ? 2 : 1), country === 'ID' ? 20 : 15))
+      .toISOString()
+      .slice(0, 10);
+    const stamp = Date.now().toString(36).toUpperCase();
+    const shortType = t.label.split('—')[0].trim();
+    const suffix = counterparty.trim() ? ` (${counterparty.trim()})` : '';
+    const taxTitle = `${shortType}${suffix}`;
+
+    ws.setPayments([
+      {
+        id: `PAY-WHT-${stamp}`,
+        entityId: entity.id,
+        taxType: taxTitle,
+        kapKjs: t.kapKjs,
+        period: period.trim() || '-',
+        amount: tax,
+        dueDate: payDue,
+        status: 'Belum dibayar',
+      },
+      ...ws.payments,
+    ]);
+    ws.setCalendar([
+      ...ws.calendar,
+      {
+        id: `EVT-WHT-${stamp}`,
+        entityId: entity.id,
+        title: `Lapor bukti potong ${taxTitle}`,
+        jurisdiction: `${entity.flag} ${entity.jurisdictionName}`,
+        taxType: shortType,
+        dueDate: fileDue,
+        status: 'Upcoming',
+        assignee: ws.persona.name,
+        regulationBasis: t.basis,
+        description: `Setor ${money(tax, country)} (batas setor ${payDue}) & laporkan SPT Masa / bukti potong (${period}).`,
+        reminder: true,
+      },
+    ]);
+    ws.logAudit('SCHEDULE_WHT_LIABILITY', `${taxTitle} · ${entity.legalName}`, `Kewajiban ${money(tax, country)} (${t.kapKjs}) & tenggat kalender dibuat.`);
+    ui.toast(`${taxTitle} (${money(tax, country)}) dijadwalkan di Pembayaran & Kalender.`, 'success', {
+      label: 'Buka Pembayaran',
+      onClick: () => router.push('/payments'),
+    });
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
       <Card>
-        <CardHeader title="Kalkulator pemotongan pajak" description={`${ws.activeEntity.flag} ${MULTI_COUNTRY_DATA[country].authorityShort}`} />
+        <CardHeader title="Kalkulator pemotongan pajak" description={`${entity.flag} ${MULTI_COUNTRY_DATA[country].authorityShort}`} />
         <CardBody className="space-y-4">
           <SelectField label="Jenis penghasilan" value={typeId} onChange={(e) => setTypeId(e.target.value)}>
             {types.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </SelectField>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <TextField label="Penerima / vendor (opsional)" value={counterparty} onChange={(e) => setCounterparty(e.target.value)} placeholder="mis. PT Konsultan Nusantara" />
+            <TextField label="Masa pajak" value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="Masa 2026-11" />
+          </div>
           <TextField label={`Penghasilan bruto (${MULTI_COUNTRY_DATA[country].currencyCode})`} type="number" min={0} value={gross} onChange={(e) => setGross(Number(e.target.value) || 0)} />
           {t.idToggle && <Switch checked={hasId} onChange={setHasId} label={t.idToggle} />}
           {t.treatyToggle && <Switch checked={treaty} onChange={setTreaty} label="Formulir treaty valid (DGT / COR / W-8BEN-E)" />}
         </CardBody>
       </Card>
       <Card>
-        <CardHeader title="Hasil" />
+        <CardHeader title="Hasil & tindak lanjut" description={`Kode setoran: ${t.kapKjs}`} />
         <CardBody className="space-y-4">
           <dl className="divide-y divide-line rounded-lg border border-line text-[13px]">
             <div className="flex justify-between px-3.5 py-2.5"><dt className="text-ink-2">Dasar pengenaan</dt><dd className="text-ink num">{money(base, country)}</dd></div>
@@ -474,7 +627,14 @@ function WhtTab() {
             <div className="flex justify-between px-3.5 py-2.5"><dt className="text-ink-2">Diterima penerima</dt><dd className="text-ink num">{money(gross - tax, country)}</dd></div>
           </dl>
           <Callout tone="neutral" icon={<Info />}>{t.basis}</Callout>
-          <Button size="sm" onClick={() => ui.askCopilot(`Jelaskan pemotongan ${t.label} atas ${money(gross, country)} untuk ${ws.activeEntity.legalName}, termasuk bukti potong dan tenggat setor/lapor.`)}>Tanya Copilot</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" icon={<CalendarPlus />} disabled={tax <= 0} onClick={scheduleWht}>
+              Buat kewajiban & tenggat
+            </Button>
+            <Button size="sm" onClick={() => ui.askCopilot(`Jelaskan pemotongan ${t.label} atas ${money(gross, country)} untuk ${entity.legalName}, termasuk bukti potong dan tenggat setor/lapor.`)}>
+              Tanya Copilot
+            </Button>
+          </div>
         </CardBody>
       </Card>
     </div>

@@ -21,6 +21,46 @@ export interface FindingSummary {
   status: string;
 }
 
+export interface WorkspaceReconciliationSnapshot {
+  entityName: string;
+  country: CountryCode;
+  commercialProfit: number;
+  positiveCorrection: number;
+  negativeCorrection: number;
+  taxableIncome: number;
+  taxDue: number;
+  credits: number;
+  payable: number;
+  overpaid: number;
+  effectiveRate: number;
+  returnStatus: string;
+}
+
+export interface WorkspacePaymentSnapshot {
+  id: string;
+  entityName: string;
+  country: CountryCode;
+  taxType: string;
+  amount: number;
+  dueDate: string;
+  status: string;
+}
+
+export interface WorkspaceDeadlineSnapshot {
+  id: string;
+  entityName: string;
+  title: string;
+  taxType: string;
+  dueDate: string;
+  status: string;
+}
+
+export interface WorkspaceSnapshot {
+  reconciliation?: WorkspaceReconciliationSnapshot;
+  payments?: WorkspacePaymentSnapshot[];
+  deadlines?: WorkspaceDeadlineSnapshot[];
+}
+
 export interface CopilotRequest {
   question: string;
   country: CountryCode;
@@ -28,6 +68,8 @@ export interface CopilotRequest {
   case?: CaseContext;
   /** Open findings in the user's scope, for prioritisation questions. */
   findings?: FindingSummary[];
+  /** Live reconciliation, payments, and deadlines snapshot for workspace-wide Q&A. */
+  workspace?: WorkspaceSnapshot;
 }
 
 export type CitationKind = 'case' | 'workspace' | 'rule';
@@ -39,6 +81,8 @@ export interface CopilotCitation {
   snippet: string;
   /** Rule-library summaries are not the official text. */
   verified: boolean;
+  /** Optional deep-link into the relevant Nexora screen. */
+  href?: string;
 }
 
 export interface CopilotResponse {
@@ -57,6 +101,7 @@ export interface PoolChunk {
   kind: CitationKind;
   text: string;
   verified: boolean;
+  href?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -80,6 +125,7 @@ const TAX_TERMS = [
   'kasus', 'prioritas', 'kepatuhan', 'sp2dk', 'pembetulan', 'ter', 'umkm', 'form c', 'schedule m', 'checker', 'maker', 'seksyen',
   '109', '109b', 'cp37', 'faedah', 'perkhidmatan', 'pillar', 'globe', 'qdmtt', 'iir', 'pemotongan', 'potong', 'pengkreditan',
   'kredit', 'masukan', 'keluaran', 'restitusi', 'billing', 'ntpn', 'sanksi', 'denda', 'bunga', 'setor', 'lapor', '1120',
+  'tenggat', 'deadline', 'kalender', 'jatuh tempo', 'pembayaran', 'kewajiban', 'tunggakan', 'terlambat', 'angsuran', 'komputasi', 'etr', 'duplikasi', 'kurang bayar', 'lebih bayar',
 ];
 
 export type GuardResult = { refused: true; reason: 'injection' | 'off_topic'; reply: string } | null;
@@ -146,8 +192,60 @@ export function workspaceChunks(findings: FindingSummary[]): PoolChunk[] {
       label: `Kasus · ${f.ruleName}`,
       kind: 'workspace' as const,
       verified: true,
+      href: `/cases?f=${encodeURIComponent(f.id)}`,
       text: `${f.ruleName} (${SEVERITY_LABEL[f.severity]}) pada ${f.entityName}, nilai dokumen ${f.amountAtRisk ? money(f.amountAtRisk, f.country) : '—'}, status ${f.status}.`,
     }));
+}
+
+export function reconciliationChunks(ws?: WorkspaceSnapshot): PoolChunk[] {
+  const r = ws?.reconciliation;
+  if (!r) return [];
+  const etrPct = `${(r.effectiveRate * 100).toFixed(1).replace('.', ',')}%`;
+  const balance = r.payable > 0 ? `kurang bayar ${money(r.payable, r.country)}` : `lebih bayar ${money(r.overpaid, r.country)}`;
+  return [
+    {
+      id: 'WS-RECON',
+      label: `Rekonsiliasi · ${r.entityName}`,
+      kind: 'workspace',
+      verified: true,
+      href: '/calculation',
+      text: `${r.entityName}: laba komersial ${money(r.commercialProfit, r.country)}, koreksi positif ${money(r.positiveCorrection, r.country)}, koreksi negatif ${money(r.negativeCorrection, r.country)}, PKP ${money(r.taxableIncome, r.country)}, PPh terutang ${money(r.taxDue, r.country)} (ETR ${etrPct}), kredit pajak ${money(r.credits, r.country)}, posisi akhir ${balance}.`,
+    },
+    {
+      id: 'WS-SPT',
+      label: `SPT Tahunan · ${r.entityName}`,
+      kind: 'workspace',
+      verified: true,
+      href: '/tax-return',
+      text: `Status SPT tahunan ${r.entityName} saat ini: ${r.returnStatus}.`,
+    },
+  ];
+}
+
+export function paymentChunks(ws?: WorkspaceSnapshot): PoolChunk[] {
+  const list = ws?.payments ?? [];
+  if (!list.length) return [];
+  return list.slice(0, 5).map((p) => ({
+    id: `WS-PAY-${p.id}`,
+    label: `Pembayaran · ${p.taxType}`,
+    kind: 'workspace' as const,
+    verified: true,
+    href: '/payments',
+    text: `${p.taxType} (${p.entityName}): ${money(p.amount, p.country)}, jatuh tempo ${p.dueDate}, status ${p.status}.`,
+  }));
+}
+
+export function deadlineChunks(ws?: WorkspaceSnapshot): PoolChunk[] {
+  const list = ws?.deadlines ?? [];
+  if (!list.length) return [];
+  return list.slice(0, 5).map((d) => ({
+    id: `WS-CAL-${d.id}`,
+    label: `Tenggat · ${d.title}`,
+    kind: 'workspace' as const,
+    verified: true,
+    href: '/calendar',
+    text: `${d.title} (${d.entityName}, ${d.taxType}): jatuh tempo ${d.dueDate}, status ${d.status}.`,
+  }));
 }
 
 function ruleChunk(id: string): PoolChunk | null {
@@ -159,6 +257,9 @@ function ruleChunk(id: string): PoolChunk | null {
 }
 
 const PRIORITY_RE = /prioritas|prioritize|urutan|terbesar|ringkas risiko|mulai dari/;
+const RECON_RE = /rekonsiliasi|pph badan|pph 29|pph terutang|kurang bayar|lebih bayar|laba komersial|pkp|penghasilan kena pajak|tarif efektif|etr|status spt|posisi pajak|komputasi pintar/;
+const PAYMENT_RE = /bayar|setor|billing|ntpn|kewajiban|tunggakan|terlambat|utang pajak|pembayaran/;
+const DEADLINE_RE = /tenggat|deadline|kalender|jatuh tempo|jadwal lapor/;
 
 const GENERIC = new Set([
   'pajak', 'tax', 'jelaskan', 'bagaimana', 'aturan', 'apa', 'apakah', 'yang', 'dan', 'untuk', 'kami', 'kita', 'atas', 'dari', 'dengan',
@@ -203,6 +304,15 @@ export function selectChunks(req: CopilotRequest, limit = 6): PoolChunk[] {
   const priority = Boolean(req.findings?.length) && PRIORITY_RE.test(q);
   if (priority) workspaceChunks(req.findings!).slice(0, 5).forEach(add);
 
+  const wantsRecon = !req.case && Boolean(req.workspace?.reconciliation) && RECON_RE.test(q);
+  if (wantsRecon) reconciliationChunks(req.workspace).forEach(add);
+
+  const wantsPayments = !req.case && Boolean(req.workspace?.payments?.length) && PAYMENT_RE.test(q);
+  if (wantsPayments) paymentChunks(req.workspace).slice(0, 4).forEach(add);
+
+  const wantsDeadlines = !req.case && Boolean(req.workspace?.deadlines?.length) && DEADLINE_RE.test(q);
+  if (wantsDeadlines) deadlineChunks(req.workspace).slice(0, 4).forEach(add);
+
   // A library chunk counts only if it shares a distinctive word with the question;
   // "pajak" alone matches everything and would fake grounding.
   const distinctive = words(req.question).filter((w) => !GENERIC.has(w));
@@ -211,14 +321,15 @@ export function selectChunks(req: CopilotRequest, limit = 6): PoolChunk[] {
     return distinctive.some((w) => text.has(w));
   });
   for (const hit of ranked.slice(0, 4)) add(ruleChunk(hit.chunk.id));
+  const hasWorkspaceLive = priority || wantsRecon || wantsPayments || wantsDeadlines;
   const cap = req.case ? Math.max(limit + 2, 8) : limit;
-  return picked.slice(0, priority ? cap + 3 : cap);
+  return picked.slice(0, hasWorkspaceLive ? cap + 3 : cap);
 }
 
 // ---------------------------------------------------------------------------
 // Offline composer
 // ---------------------------------------------------------------------------
-type Intent = 'why' | 'basis' | 'next' | 'impact' | 'priority' | 'general';
+type Intent = 'why' | 'basis' | 'next' | 'impact' | 'priority' | 'reconciliation' | 'payments' | 'deadlines' | 'general';
 
 export function intentOf(question: string): Intent {
   const q = question.toLowerCase();
@@ -227,6 +338,9 @@ export function intentOf(question: string): Intent {
   if (/dasar|hukum|pasal|regulasi|aturan|basis/.test(q)) return 'basis';
   if (/dampak|rupiah|berapa|impact|koreksi|pph terutang/.test(q)) return 'impact';
   if (/langkah|mitigasi|apa yang harus|next|tindak|bukti apa|lakukan/.test(q)) return 'next';
+  if (RECON_RE.test(q)) return 'reconciliation';
+  if (PAYMENT_RE.test(q)) return 'payments';
+  if (DEADLINE_RE.test(q)) return 'deadlines';
   return 'general';
 }
 
@@ -242,12 +356,40 @@ export function composeOffline(req: CopilotRequest, chunks: PoolChunk[]): { repl
   const intent = intentOf(req.question);
   const lines: string[] = [];
 
-  if (intent === 'priority' && chunks.some((c) => c.kind === 'workspace')) {
-    const ws = chunks.filter((c) => c.kind === 'workspace');
+  if (intent === 'priority' && chunks.some((c) => c.id.startsWith('WS-') && !c.id.startsWith('WS-RECON') && !c.id.startsWith('WS-PAY-') && !c.id.startsWith('WS-CAL-') && c.id !== 'WS-SPT')) {
+    const ws = chunks.filter((c) => c.kind === 'workspace' && !c.id.startsWith('WS-PAY-') && !c.id.startsWith('WS-CAL-') && c.id !== 'WS-RECON' && c.id !== 'WS-SPT');
     lines.push('Urutan penanganan yang saya sarankan, dari tingkat tertinggi lalu nilai terbesar:');
     ws.forEach((c, i) => lines.push(`${i + 1}. ${c.text}${cite(c)}`));
     lines.push('', 'Mulai dari kasus kritis: kumpulkan bukti, lalu ajukan keputusan ke checker di halaman Kasus.');
     return { reply: lines.join('\n'), used, grounded: true };
+  }
+
+  if (!req.case) {
+    const recon = by('WS-RECON');
+    const spt = by('WS-SPT');
+    const pays = chunks.filter((c) => c.id.startsWith('WS-PAY-'));
+    const cals = chunks.filter((c) => c.id.startsWith('WS-CAL-'));
+    if (recon || pays.length || cals.length) {
+      if (recon) {
+        lines.push(`**Posisi rekonsiliasi & PPh badan saat ini:** ${recon.text}${cite(recon)}`);
+        if (spt) lines.push(`${spt.text}${cite(spt)}`);
+      }
+      if (pays.length) {
+        if (lines.length) lines.push('');
+        lines.push('**Kewajiban pembayaran pajak yang perlu diperhatikan:**');
+        pays.forEach((p, i) => lines.push(`${i + 1}. ${p.text}${cite(p)}`));
+      }
+      if (cals.length) {
+        if (lines.length) lines.push('');
+        lines.push('**Tenggat pelaporan & setor terdekat:**');
+        cals.forEach((d, i) => lines.push(`${i + 1}. ${d.text}${cite(d)}`));
+      }
+      if (rules.length && (intent === 'basis' || /aturan|pasal|regulasi|hukum|dasar|tarif|syarat/i.test(req.question))) {
+        lines.push('', 'Acuan aturan terkait (ringkasan internal):');
+        rules.slice(0, 2).forEach((r) => lines.push(`- **${r.label}**: ${firstSentence(r.text)}${cite(r)}`));
+      }
+      return { reply: lines.join('\n'), used, grounded: used.length > 0 };
+    }
   }
 
   if (req.case) {
@@ -292,7 +434,14 @@ export function composeOffline(req: CopilotRequest, chunks: PoolChunk[]): { repl
 }
 
 export function toCitations(used: PoolChunk[]): CopilotCitation[] {
-  return used.map((c) => ({ id: c.id, label: c.label, kind: c.kind, snippet: c.text.length > 220 ? `${c.text.slice(0, 217)}…` : c.text, verified: c.verified }));
+  return used.map((c) => ({
+    id: c.id,
+    label: c.label,
+    kind: c.kind,
+    snippet: c.text.length > 220 ? `${c.text.slice(0, 217)}…` : c.text,
+    verified: c.verified,
+    ...(c.href ? { href: c.href } : {}),
+  }));
 }
 
 export function confidenceFor(grounded: boolean, used: PoolChunk[]): { confidence: ConfidenceLabel; basis: string } {

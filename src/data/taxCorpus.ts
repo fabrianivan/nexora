@@ -49,6 +49,16 @@ export const TAX_CORPUS: SourceDocument[] = [
       article: 'UU HPP · PMK 131/2024',
       text: 'Tarif PPN 12% berlaku sejak 1 Januari 2025. Untuk barang/jasa bukan mewah, PPN dihitung 12% × DPP nilai lain 11/12 dari harga, sehingga beban efektif 11%. Selisih PPN terhadap 11% × DPP perlu dijelaskan: tarif khusus, fasilitas, pembulatan, atau kesalahan faktur.',
     },
+    {
+      id: 'LIB-ID-PPN-DUP',
+      article: 'Pasal 9 ayat (2) & Pasal 13 UU PPN (duplikasi faktur)',
+      text: 'Satu Faktur Pajak hanya boleh dikreditkan satu kali dalam satu Masa Pajak. Pencatatan atau pengkreditan ganda atas nomor faktur yang sama mengakibatkan kurang bayar PPN dan beban fiktif pada PPh Badan yang rentan terkena sanksi Pasal 13 ayat (3) UU KUP.',
+    },
+    {
+      id: 'LIB-ID-PPN-CUTOFF',
+      article: 'Pasal 11 & Pasal 13 ayat (1a) UU PPN (saat terutang & pisah batas)',
+      text: 'Faktur Pajak dibuat pada saat penyerahan atau saat penerimaan pembayaran jika mendahului penyerahan. Faktur bertanggal di masa depan (post-dated) tidak boleh dikreditkan sebelum saat terutang terjadi dan perlu diuji cut-off pembukuannya.',
+    },
   ]),
   src('LIB-ID-PPH', 'UU PPh — biaya yang boleh dan tidak boleh dikurangkan', 'Ringkasan internal Nexora (Indonesia)', 'law', [
     {
@@ -193,6 +203,16 @@ export const TAX_CORPUS: SourceDocument[] = [
       article: 'Kebijakan maker-checker',
       text: 'Setiap keputusan temuan diusulkan maker dengan alasan dan disetujui checker induk yang berbeda. AI dapat menyusun bukti dan draf catatan, tetapi tidak memutuskan.',
     },
+    {
+      id: 'LIB-INT-SELF-INV',
+      article: 'Kontrol transaksi sirkular / self-invoicing',
+      text: 'Faktur masukan yang memuat identitas pajak milik entitas sendiri mengindikasikan kesalahan pencatatan lawan transaksi atau transaksi sirkular tanpa substansi ekonomi. Tahan pengkreditan pajak dan verifikasi faktur asli sebelum dibukukan.',
+    },
+    {
+      id: 'LIB-INT-ROUND',
+      article: 'Analitik nominal bulat tanpa bukti pendukung',
+      text: 'Faktur bernominal bulat besar (kelipatan Rp 50 juta atau setara) yang tidak disertai kontrak, PO, atau berita acara serah terima merupakan indikator awal tagihan estimasi atau fiktif. Minta rincian pekerjaan sebelum pembebanan fiskal.',
+    },
   ]),
 ];
 
@@ -204,6 +224,11 @@ export const RULE_SOURCES: Record<string, string[]> = {
   Z_SCORE: ['LIB-INT-ZSCORE'],
   MYINVOIS_UUID: ['LIB-MY-UUID'],
   NON_DEDUCTIBLE: ['LIB-ID-PPH-6-1', 'LIB-ID-PPH-9-1'],
+  DUPLICATE_INVOICE: ['LIB-ID-PPN-DUP', 'LIB-ID-PPH-6-1'],
+  INVALID_TAX_ID_FORMAT: ['LIB-ID-NPWP-16', 'LIB-ID-PPN-9-8'],
+  FUTURE_DATED_INVOICE: ['LIB-ID-PPN-CUTOFF'],
+  ROUND_AMOUNT_RISK: ['LIB-INT-ROUND', 'LIB-ID-PPH-6-1'],
+  SELF_INVOICING: ['LIB-INT-SELF-INV', 'LIB-ID-KUP-39A'],
   XV_TAXID: ['LIB-ID-NPWP-16', 'LIB-ID-PPN-9-8'],
   XV_NAME: ['LIB-ID-NPWP-16'],
   XV_OWNERSHIP: ['LIB-ID-BO'],

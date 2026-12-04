@@ -105,9 +105,14 @@ export interface Actor {
 export const RULES: Record<string, { name: string; category: FindingCategory; basis: string }> = {
   TBTS: { name: 'Faktur Pajak TBTS', category: 'fraud', basis: 'Pasal 39A UU KUP · Pasal 6 ayat (1) UU PPh' },
   MISSING_TRADER: { name: 'Missing Trader (GST)', category: 'fraud', basis: 'GST Act s.33A (IRAS)' },
+  DUPLICATE_INVOICE: { name: 'Duplikasi nomor faktur', category: 'fraud', basis: 'Pasal 9 ayat (2) UU PPN · Pasal 6 ayat (1) UU PPh' },
   SPLIT_INVOICING: { name: 'Split invoicing', category: 'fraud', basis: 'Kebijakan otorisasi pembelian internal' },
   Z_SCORE: { name: 'Anomali nilai invoice (Z-Score)', category: 'fraud', basis: 'Analitik statistik histori vendor' },
+  ROUND_AMOUNT_RISK: { name: 'Nominal bulat tanpa bukti', category: 'fraud', basis: 'Pasal 6 ayat (1) UU PPh · Analitik kewajaran transaksi' },
+  SELF_INVOICING: { name: 'Self-invoicing (NPWP sendiri)', category: 'fraud', basis: 'Pasal 39A UU KUP · Kontrol transaksi sirkular' },
   MYINVOIS_UUID: { name: 'UUID MyInvois tidak ada', category: 'compliance', basis: 'LHDN e-Invoice Guideline v4.x' },
+  INVALID_TAX_ID_FORMAT: { name: 'Format identitas pajak tidak valid', category: 'compliance', basis: 'PMK 112/2022 · Standar registrasi pajak yurisdiksi' },
+  FUTURE_DATED_INVOICE: { name: 'Faktur bertanggal masa depan', category: 'compliance', basis: 'Pasal 11 & Pasal 13 UU PPN (pisah batas)' },
   NON_DEDUCTIBLE: { name: 'Biaya tanpa bukti / non-deductible', category: 'compliance', basis: 'Pasal 6 & Pasal 9 ayat (1) UU PPh' },
   XV_TAXID: { name: 'Identitas pajak vendor tidak konsisten', category: 'cross_validation', basis: 'Validasi silang master data vendor' },
   XV_NAME: { name: 'Satu NPWP dipakai nama berbeda', category: 'cross_validation', basis: 'Validasi silang master data vendor' },
@@ -263,15 +268,22 @@ export function runRiskEngine(
   const findings: RiskFinding[] = raw.map((f) => {
     const docIds = f.rule === 'SPLIT_INVOICING'
       ? docs.filter((d) => f.evidence.split(', ').includes(d.number.value)).map((d) => d.id)
-      : [f.id.split(':')[1]];
+      : f.rule === 'DUPLICATE_INVOICE'
+        ? f.evidence.split(', ').filter((id) => byId.has(id))
+        : [f.id.split(':')[1]];
     const related = docIds.map((id) => byId.get(id)).filter((x): x is WorkspaceDocument => Boolean(x));
-    const amountAtRisk = sumBy(related, (d) => d.doc.totalAmount.value);
+    const amountAtRisk = f.rule === 'DUPLICATE_INVOICE' && related.length > 1
+      ? sumBy(related.slice(1), (d) => d.doc.totalAmount.value)
+      : sumBy(related, (d) => d.doc.totalAmount.value);
     const meta = RULES[f.rule] ?? { name: f.rule, category: 'fraud' as const, basis: '' };
     const primary = related[0];
     let correction: SuggestedCorrection | undefined;
     if ((f.rule === 'TBTS' || f.rule === 'NON_DEDUCTIBLE') && primary?.ledger && primary.doc.country === 'ID') {
       const amount = f.rule === 'NON_DEDUCTIBLE' ? primary.doc.totalAmount.value : primary.doc.taxableBase.value;
       correction = { ...primary.ledger, amount, basis: meta.basis };
+    } else if (f.rule === 'DUPLICATE_INVOICE' && primary?.ledger && related.length > 1) {
+      const excessBase = sumBy(related.slice(1), (d) => d.doc.taxableBase.value);
+      if (excessBase > 0) correction = { ...primary.ledger, amount: excessBase, basis: meta.basis };
     }
     const taxImpact = correction ? correction.amount * TAX_CONFIG[f.country].corporateRate : 0;
     // Human-readable evidence: one line per document, plus the rule's own detail.
@@ -279,7 +291,7 @@ export function runRiskEngine(
     const detail = f.rule === 'TBTS' || f.rule === 'Z_SCORE' ? f.explanation.startsWith('Nilai') ? f.explanation : f.evidence : '';
     const evidence = [...docLines, detail && !docLines.includes(detail) ? detail : ''].filter(Boolean).join('\n');
     const ruleScore = f.severity === 'critical' ? 98 : f.severity === 'high' ? 84 : 65;
-    const statScore = f.rule === 'Z_SCORE' ? 95 : f.rule === 'SPLIT_INVOICING' ? 82 : Math.min(95, 50 + Math.round(Math.log10(Math.max(1, amountAtRisk)) * 5));
+    const statScore = f.rule === 'Z_SCORE' ? 95 : f.rule === 'SPLIT_INVOICING' || f.rule === 'DUPLICATE_INVOICE' ? 86 : Math.min(95, 50 + Math.round(Math.log10(Math.max(1, amountAtRisk)) * 5));
     const contextScore = correction ? 92 : f.severity === 'critical' ? 88 : 68;
     const confidence = related.length
       ? Math.round(Math.min(...related.map((d) => d.doc.totalAmount.confidence ?? 0.95)) * 100) / 100
@@ -315,7 +327,14 @@ export function runRiskEngine(
     );
     const grouped = new Map<string, { rule: string; message: string; ids: string[] }>();
     for (const issue of issues) {
-      const rule = issue.field === 'counterpartyTaxId' ? 'XV_TAXID' : issue.field === 'counterparty' ? 'XV_NAME' : 'XV_OWNERSHIP';
+      const rule =
+        issue.field === 'selfInvoicing'
+          ? 'SELF_INVOICING'
+          : issue.field === 'counterpartyTaxId'
+            ? 'XV_TAXID'
+            : issue.field === 'counterparty'
+              ? 'XV_NAME'
+              : 'XV_OWNERSHIP';
       const key = `${rule}|${issue.message}`;
       const g = grouped.get(key) ?? { rule, message: issue.message, ids: [] };
       g.ids.push(issue.documentId);
@@ -323,7 +342,7 @@ export function runRiskEngine(
     }
     for (const g of grouped.values()) {
       const related = g.ids.map((id) => byId.get(id)!).filter(Boolean);
-      const severity: Severity = g.rule === 'XV_OWNERSHIP' ? 'high' : 'medium';
+      const severity: Severity = g.rule === 'SELF_INVOICING' ? 'critical' : g.rule === 'XV_OWNERSHIP' ? 'high' : 'medium';
       const meta = RULES[g.rule];
       const amountAtRisk = sumBy(related, (d) => d.doc.totalAmount.value);
       const confidence = related.length
@@ -336,21 +355,24 @@ export function runRiskEngine(
         severity,
         rule: g.rule,
         ruleName: meta.name,
-        category: 'cross_validation',
+        category: g.rule === 'SELF_INVOICING' ? 'fraud' : 'cross_validation',
         explanation: g.message,
         evidence: related.map((d) => `${d.doc.number.value} · ${d.doc.counterparty.value} · ${d.doc.counterpartyTaxId.value}${d.doc.ownershipPercentage.value != null ? ` · ${d.doc.ownershipPercentage.value}%` : ''}`).join('\n'),
-        remediation: g.rule === 'XV_OWNERSHIP'
-          ? 'Rekonsiliasi Daftar Pemegang Saham dengan akta terakhir & AHU Online, lalu perbarui register UBO.'
-          : 'Konfirmasi identitas vendor ke master data & e-Faktur/registrasi resmi sebelum klaim kredit pajak.',
+        remediation:
+          g.rule === 'SELF_INVOICING'
+            ? 'Tahan pengkreditan pajak dan verifikasi apakah NPWP lawan transaksi keliru diinput atau merupakan transaksi sirkular fiktif.'
+            : g.rule === 'XV_OWNERSHIP'
+              ? 'Rekonsiliasi Daftar Pemegang Saham dengan akta terakhir & AHU Online, lalu perbarui register UBO.'
+              : 'Konfirmasi identitas vendor ke master data & e-Faktur/registrasi resmi sebelum klaim kredit pajak.',
         date: related[0]?.doc.date.value ?? '',
         documentIds: g.ids,
         amountAtRisk,
         taxImpact: 0,
-        score: SEVERITY_WEIGHT[severity] - 5,
+        score: g.rule === 'SELF_INVOICING' ? 96 : SEVERITY_WEIGHT[severity] - 5,
         scoreBreakdown: {
-          ruleScore: severity === 'high' ? 80 : 60,
-          statScore: 50,
-          contextScore: g.rule === 'XV_OWNERSHIP' ? 75 : 55,
+          ruleScore: severity === 'critical' ? 98 : severity === 'high' ? 80 : 60,
+          statScore: g.rule === 'SELF_INVOICING' ? 85 : 50,
+          contextScore: g.rule === 'SELF_INVOICING' ? 90 : g.rule === 'XV_OWNERSHIP' ? 75 : 55,
           confidence,
         },
       });

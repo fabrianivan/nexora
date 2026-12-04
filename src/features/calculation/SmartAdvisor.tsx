@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  CalendarPlus,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -665,6 +666,53 @@ export function SmartAdvisor({ onOpenRecon }: { onOpenRecon?: () => void }) {
                   {analysis.instalment.note}
                 </Callout>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<CalendarPlus />}
+                    disabled={analysis.instalment.perPeriodAmount <= 0}
+                    onClick={() => {
+                      const amt = Math.round(analysis.instalment.perPeriodAmount);
+                      const now = new Date();
+                      const due = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 15)).toISOString().slice(0, 10);
+                      const periodLabel = `Masa ${due.slice(0, 7)}`;
+                      const stamp = Date.now().toString(36).toUpperCase();
+                      const kap = country === 'ID' ? '411126-100' : MULTI_COUNTRY_DATA[country].authorityShort;
+                      ws.setPayments([
+                        {
+                          id: `PAY-INST-${stamp}`,
+                          entityId: entity.id,
+                          taxType: analysis.instalment.label,
+                          kapKjs: kap,
+                          period: periodLabel,
+                          amount: amt,
+                          dueDate: due,
+                          status: 'Belum dibayar',
+                        },
+                        ...ws.payments,
+                      ]);
+                      ws.setCalendar([
+                        ...ws.calendar,
+                        {
+                          id: `EVT-INST-${stamp}`,
+                          entityId: entity.id,
+                          title: `Setor ${analysis.instalment.label} (${periodLabel})`,
+                          jurisdiction: `${entity.flag} ${entity.jurisdictionName}`,
+                          taxType: country === 'ID' ? 'PPh Pasal 25' : analysis.instalment.label,
+                          dueDate: due,
+                          status: 'Upcoming',
+                          assignee: ws.persona.name,
+                          regulationBasis: analysis.instalment.basis,
+                          description: `Angsuran proyeksi ${money(amt, country)} per ${analysis.instalment.frequency === 'bulanan' ? 'bulan' : 'kuartal'}.`,
+                          reminder: true,
+                        },
+                      ]);
+                      ws.logAudit('SCHEDULE_INSTALMENT', `${analysis.instalment.label} · ${entity.legalName}`, `${money(amt, country)} jatuh tempo ${due}.`);
+                      ui.toast(`${analysis.instalment.label} (${money(amt, country)}) ditambahkan ke Pembayaran & Kalender.`);
+                    }}
+                  >
+                    Jadwalkan angsuran
+                  </Button>
                   {onOpenRecon && (
                     <Button size="sm" variant="secondary" iconRight={<ArrowRight />} onClick={onOpenRecon}>
                       Edit kredit & rekonsiliasi

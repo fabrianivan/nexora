@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, BookMarked, Database, FolderSearch, RotateCcw, ShieldOff, Sparkles, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowUp, ArrowUpRight, BookMarked, Database, FolderSearch, RotateCcw, ShieldOff, Sparkles, X } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { MULTI_COUNTRY_DATA } from '@/data/multiCountryTaxData';
+import { computeCit } from '@/lib/cit';
 import { isUnresolved } from '@/lib/compliance';
 import { buildCaseContext } from '@/lib/cases';
-import type { CopilotCitation, CopilotResponse, FindingSummary } from '@/lib/ai/copilot';
+import { eventStatus, paymentStatus } from '@/lib/schedule';
+import type { CopilotCitation, CopilotResponse, FindingSummary, WorkspaceSnapshot } from '@/lib/ai/copilot';
 import { Sheet, Spinner, cn } from '@/ui';
 import { Markdown } from './Markdown';
 import { EngineTag } from './EngineTag';
@@ -19,16 +22,24 @@ interface Message {
   answer?: Omit<CopilotResponse, 'reply'>;
 }
 
+const STORAGE_KEY = 'nexora.copilot.history.v1';
+
 const WELCOME: Message = {
   role: 'assistant',
-  text: 'Saya menjawab dari data workspace dan pustaka aturan Nexora, dengan sumber di setiap jawaban. Jika sumbernya tidak ada, saya katakan. Buka sebuah kasus untuk bertanya tentang bukti dan dampaknya.',
+  text: 'Saya menjawab dari data workspace langsung (kasus risiko, rekonsiliasi PPh badan, pembayaran, tenggat kalender) dan pustaka aturan Nexora, lengkap dengan sumber yang dapat diklik. Jika sumbernya tidak ada, saya katakan.',
 };
 
 export const CASE_QUESTIONS = ['Kenapa temuan ini ditandai?', 'Apa dasar aturannya?', 'Berapa dampak koreksinya?', 'Langkah apa berikutnya?'];
 
+const LIVE_WORKSPACE_PRESETS = [
+  { id: 'ws-cit', title: 'Posisi PPh badan & kurang bayar saat ini', prompt: 'Berapa posisi rekonsiliasi, PPh badan terutang, dan kurang bayar saat ini?' },
+  { id: 'ws-pay', title: 'Kewajiban pajak yang belum disetor / terlambat', prompt: 'Apa saja kewajiban pembayaran pajak yang belum disetor atau terlambat?' },
+  { id: 'ws-cal', title: 'Tenggat pelaporan & setor terdekat', prompt: 'Apa tenggat pajak dan jadwal lapor terdekat di kalender?' },
+];
+
 const KIND_ICON = { case: FolderSearch, workspace: Database, rule: BookMarked } as const;
 
-function Citations({ items }: { items: CopilotCitation[] }) {
+function Citations({ items, onNavigate }: { items: CopilotCitation[]; onNavigate: (href: string) => void }) {
   if (!items.length) return null;
   return (
     <ol className="mt-2.5 space-y-1" aria-label="Sumber">
@@ -39,7 +50,18 @@ function Citations({ items }: { items: CopilotCitation[] }) {
             <span className="num text-ink-4 w-3 shrink-0">{i + 1}</span>
             <Icon className="size-3 mt-px shrink-0" aria-hidden />
             <span className="min-w-0">
-              <span className="text-ink-2">{c.label}</span>
+              {c.href ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(c.href!)}
+                  className="inline-flex items-center gap-0.5 text-brand-700 hover:underline cursor-pointer text-left"
+                >
+                  {c.label}
+                  <ArrowUpRight className="size-2.5 shrink-0" aria-hidden />
+                </button>
+              ) : (
+                <span className="text-ink-2">{c.label}</span>
+              )}
               {!c.verified && <span className="text-ink-4"> · ringkasan, belum diverifikasi</span>}
             </span>
           </li>
@@ -52,14 +74,92 @@ function Citations({ items }: { items: CopilotCitation[] }) {
 export function Copilot() {
   const ws = useWorkspace();
   const ui = useUi();
+  const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [caseId, setCaseId] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const cfg = MULTI_COUNTRY_DATA[ws.country];
   const entity = ws.activeEntity;
   const scopedCase = caseId ? ws.findings.find((f) => f.id === caseId && ws.canAccess(f.entityId)) : undefined;
+
+  // Restore conversation across page navigations within the session.
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { messages?: Message[]; caseId?: string | null };
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+          setMessages(parsed.messages);
+          setCaseId(typeof parsed.caseId === 'string' ? parsed.caseId : null);
+        }
+      }
+    } catch {
+      /* ignore unavailable storage */
+    }
+    setRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages: messages.slice(-30), caseId }));
+    } catch {
+      /* ignore quota errors */
+    }
+  }, [messages, caseId, restored]);
+
+  function buildWorkspaceSnapshot(): WorkspaceSnapshot {
+    const calc = ws.calculationFor(entity.id);
+    const cit = computeCit(calc.items, entity.countryCode, calc.apply31EFacility, calc.credits ?? []);
+    const ret = ws.returnFor(entity.id);
+    const unpaidPayments = ws.payments
+      .filter((p) => ws.canAccess(p.entityId) && p.status !== 'Dibayar')
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+      .slice(0, 8)
+      .map((p) => ({
+        id: p.id,
+        entityName: ws.entityById(p.entityId)?.legalName ?? p.entityId,
+        country: ws.entityById(p.entityId)?.countryCode ?? 'ID',
+        taxType: p.taxType,
+        amount: p.amount,
+        dueDate: p.dueDate,
+        status: paymentStatus(p),
+      }));
+    const upcomingDeadlines = ws.calendar
+      .filter((e) => ws.canAccess(e.entityId) && e.status !== 'Completed')
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+      .slice(0, 8)
+      .map((e) => ({
+        id: e.id,
+        entityName: ws.entityById(e.entityId)?.legalName ?? e.entityId,
+        title: e.title,
+        taxType: e.taxType,
+        dueDate: e.dueDate,
+        status: eventStatus(e),
+      }));
+
+    return {
+      reconciliation: {
+        entityName: entity.legalName,
+        country: entity.countryCode,
+        commercialProfit: cit.commercialProfit,
+        positiveCorrection: cit.positive,
+        negativeCorrection: cit.negative,
+        taxableIncome: cit.taxableIncome,
+        taxDue: cit.taxDue,
+        credits: cit.credits,
+        payable: cit.payable,
+        overpaid: cit.overpaid,
+        effectiveRate: cit.effectiveRate,
+        returnStatus: ret.returnStatus,
+      },
+      payments: unpaidPayments,
+      deadlines: upcomingDeadlines,
+    };
+  }
 
   async function ask(question: string, forCase: string | null = caseId) {
     const q = question.trim();
@@ -92,6 +192,7 @@ export function Copilot() {
           entityName: caseEntity?.legalName ?? entity.legalName,
           case: finding ? buildCaseContext(finding, ws.compliance.documents, caseEntity?.legalName ?? finding.entityId, ws.reviewOf(finding.id), brief) : undefined,
           findings,
+          workspace: buildWorkspaceSnapshot(),
         }),
       });
       if (!res.ok) throw new Error(String(res.status));
@@ -124,7 +225,7 @@ export function Copilot() {
   const asked = new Set(messages.filter((m) => m.role === 'user').map((m) => m.text.trim()));
   const presets = scopedCase
     ? CASE_QUESTIONS.filter((p) => !asked.has(p)).map((p) => ({ id: p, title: p, prompt: p }))
-    : cfg.copilotPresets;
+    : [...LIVE_WORKSPACE_PRESETS, ...cfg.copilotPresets].filter((p) => !asked.has(p.prompt));
 
   return (
     <Sheet
@@ -186,7 +287,19 @@ export function Copilot() {
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px] text-ink-4">
             <span>Informasi, bukan nasihat hukum. AI tidak memutuskan temuan.</span>
-            <button type="button" onClick={() => { setMessages([WELCOME]); setCaseId(null); }} className="inline-flex items-center gap-1 hover:text-ink cursor-pointer">
+            <button
+              type="button"
+              onClick={() => {
+                setMessages([WELCOME]);
+                setCaseId(null);
+                try {
+                  window.sessionStorage.removeItem(STORAGE_KEY);
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
+            >
               <RotateCcw className="size-3" /> Percakapan baru
             </button>
           </div>
@@ -217,7 +330,15 @@ export function Copilot() {
               </span>
               <div className="min-w-0 flex-1">
                 <Markdown text={m.text} />
-                {m.answer && <Citations items={m.answer.citations} />}
+                {m.answer && (
+                  <Citations
+                    items={m.answer.citations}
+                    onNavigate={(href) => {
+                      ui.setCopilotOpen(false);
+                      router.push(href);
+                    }}
+                  />
+                )}
                 {m.answer && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-4">
                     <EngineTag engine={m.answer.engine} />

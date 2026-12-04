@@ -56,6 +56,53 @@ const bodySchema = z.object({
     )
     .max(200)
     .optional(),
+  workspace: z
+    .object({
+      reconciliation: z
+        .object({
+          entityName: z.string().max(200),
+          country,
+          commercialProfit: z.number(),
+          positiveCorrection: z.number(),
+          negativeCorrection: z.number(),
+          taxableIncome: z.number(),
+          taxDue: z.number(),
+          credits: z.number(),
+          payable: z.number(),
+          overpaid: z.number(),
+          effectiveRate: z.number(),
+          returnStatus: z.string().max(40),
+        })
+        .optional(),
+      payments: z
+        .array(
+          z.object({
+            id: z.string().max(100),
+            entityName: z.string().max(200),
+            country,
+            taxType: z.string().max(200),
+            amount: z.number(),
+            dueDate: z.string().max(30),
+            status: z.string().max(40),
+          }),
+        )
+        .max(30)
+        .optional(),
+      deadlines: z
+        .array(
+          z.object({
+            id: z.string().max(100),
+            entityName: z.string().max(200),
+            title: z.string().max(200),
+            taxType: z.string().max(100),
+            dueDate: z.string().max(30),
+            status: z.string().max(40),
+          }),
+        )
+        .max(30)
+        .optional(),
+    })
+    .optional(),
 });
 
 const SYSTEM = `You are Nexora Copilot, a tax compliance assistant for an Indonesian group with entities in Indonesia, Singapore, Malaysia and the US.

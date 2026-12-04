@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Bell, BellOff, CalendarDays, Check, ChevronLeft, ChevronRight, Download, List, Plus, RotateCcw } from 'lucide-react';
+import { Bell, BellOff, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Download, List, Plus, RotateCcw } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { dateShort, daysUntil, relativeDays } from '@/lib/format';
 import { eventStatus } from '@/lib/schedule';
+import { generateStatutoryDeadlines } from '@/lib/statutoryCalendar';
 import { downloadFile } from '@/lib/download';
 import type { CalendarEvent } from '@/state/types';
-import { Badge, Button, Card, CardBody, CardHeader, Dialog, EmptyState, IconButton, PageHeader, Segmented, Select, SelectField, TextField, cn, Section } from '@/ui';
+import { Badge, Button, Callout, Card, CardBody, CardHeader, DescriptionList, Dialog, EmptyState, IconButton, PageHeader, Segmented, Select, SelectField, TextField, cn, Section } from '@/ui';
 import { ScopeToggle, useScopedIds, type Scope } from '../shared';
 
 type View = 'list' | 'month';
@@ -95,7 +96,17 @@ function EventRow({ e }: { e: CalendarEvent }) {
   );
 }
 
-function MonthGrid({ events, month, year }: { events: CalendarEvent[]; month: number; year: number }) {
+function MonthGrid({
+  events,
+  month,
+  year,
+  onSelectEvent,
+}: {
+  events: CalendarEvent[];
+  month: number;
+  year: number;
+  onSelectEvent: (e: CalendarEvent) => void;
+}) {
   const first = new Date(year, month, 1);
   const offset = (first.getDay() + 6) % 7;
   const days = new Date(year, month + 1, 0).getDate();
@@ -120,16 +131,18 @@ function MonthGrid({ events, month, year }: { events: CalendarEvent[]; month: nu
                   {evs.map((e) => {
                     const st = eventStatus(e);
                     return (
-                      <div
+                      <button
                         key={e.id}
+                        type="button"
+                        onClick={() => onSelectEvent(e)}
                         title={`${e.title} — ${e.description}`}
                         className={cn(
-                          'truncate rounded px-1.5 py-0.5 text-[11px]',
+                          'block w-full text-left truncate rounded px-1.5 py-0.5 text-[11px] cursor-pointer transition-opacity hover:opacity-85',
                           st === 'Overdue' ? 'bg-danger-50 text-danger-700' : st === 'Completed' ? 'bg-muted text-ink-3 line-through' : 'bg-brand-50 text-brand-800',
                         )}
                       >
                         {e.title}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -139,6 +152,159 @@ function MonthGrid({ events, month, year }: { events: CalendarEvent[]; month: nu
         );
       })}
     </div>
+  );
+}
+
+function EventDetailDialog({ event, onClose }: { event: CalendarEvent | null; onClose: () => void }) {
+  const ws = useWorkspace();
+  const ui = useUi();
+  if (!event) return null;
+  const live = ws.calendar.find((x) => x.id === event.id) ?? event;
+  const st = eventStatus(live);
+  const ent = ws.entityById(live.entityId);
+
+  const update = (patch: Partial<CalendarEvent>, msg: string, audit?: string) => {
+    ws.setCalendar(ws.calendar.map((x) => (x.id === live.id ? { ...x, ...patch } : x)));
+    if (audit) ws.logAudit(audit, live.title, `${ent?.legalName ?? ''} · ${dateShort(live.dueDate)}`);
+    ui.toast(msg);
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={live.title}
+      description={`${ent?.flag ?? ''} ${ent?.legalName ?? live.jurisdiction}`}
+      footer={
+        <>
+          <Button
+            variant="ghost"
+            icon={live.reminder ? <BellOff /> : <Bell />}
+            onClick={() => update({ reminder: !live.reminder }, live.reminder ? 'Pengingat dimatikan.' : 'Pengingat H-3 diaktifkan.')}
+          >
+            {live.reminder ? 'Matikan pengingat' : 'Aktifkan pengingat'}
+          </Button>
+          {st === 'Completed' ? (
+            <Button
+              icon={<RotateCcw />}
+              onClick={() => {
+                update({ status: 'Upcoming' }, 'Tenggat dibuka kembali.', 'REOPEN_DEADLINE');
+                onClose();
+              }}
+            >
+              Buka kembali
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              icon={<Check />}
+              onClick={() => {
+                update({ status: 'Completed' }, 'Tenggat ditandai selesai.', 'COMPLETE_DEADLINE');
+                onClose();
+              }}
+            >
+              Tandai selesai
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={STATUS_META[st].tone} dot>{st === 'Upcoming' ? relativeDays(live.dueDate) : STATUS_META[st].label}</Badge>
+          <Badge>{live.taxType}</Badge>
+          {live.reminder && <Badge tone="brand"><Bell className="size-3" />Pengingat H-3 aktif</Badge>}
+        </div>
+        <p className="text-[13px] text-ink-2 leading-relaxed">{live.description}</p>
+        <DescriptionList
+          columns={2}
+          items={[
+            { label: 'Jatuh tempo', value: dateShort(live.dueDate) },
+            { label: 'PIC', value: live.assignee },
+            { label: 'Dasar hukum', value: live.regulationBasis },
+            { label: 'Yurisdiksi', value: live.jurisdiction },
+          ]}
+        />
+      </div>
+    </Dialog>
+  );
+}
+
+function StatutoryGeneratorDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const ws = useWorkspace();
+  const ui = useUi();
+  const [entityId, setEntityId] = useState(ws.activeEntityId);
+  const [year, setYear] = useState(2027);
+
+  React.useEffect(() => {
+    if (open) setEntityId(ws.activeEntityId);
+  }, [open, ws.activeEntityId]);
+
+  const entity = ws.entityById(entityId) ?? ws.activeEntity;
+  const preview = useMemo(
+    () => generateStatutoryDeadlines(entity, year, ws.calendar, ws.persona.name),
+    [entity, year, ws.calendar, ws.persona.name],
+  );
+
+  const commit = () => {
+    if (!preview.created.length) return;
+    ws.setCalendar([...ws.calendar, ...preview.created]);
+    ws.logAudit(
+      'GENERATE_STATUTORY_CALENDAR',
+      `${entity.legalName} (${year})`,
+      `${preview.created.length} tenggat pajak baku ditambahkan (${preview.skippedExisting} sudah ada).`,
+    );
+    ui.toast(`${preview.created.length} tenggat pajak baku tahun ${year} ditambahkan.`);
+    onClose();
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Buat jadwal pajak baku otomatis"
+      description="Hasilkan seluruh tenggat setor & lapor tahunan sesuai kalender otoritas (DJP / IRAS / LHDN / IRS) tanpa menduplikasi jadwal yang sudah ada."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Batal</Button>
+          <Button variant="primary" icon={<CalendarPlus />} disabled={!preview.created.length} onClick={commit}>
+            Tambahkan {preview.created.length} tenggat
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <SelectField label="Entitas" value={entityId} onChange={(e) => setEntityId(e.target.value)}>
+            {ws.accessibleEntities.map((e) => (
+              <option key={e.id} value={e.id}>{e.flag} {e.legalName}</option>
+            ))}
+          </SelectField>
+          <SelectField label="Tahun pajak" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
+            <option value="2026">2026</option>
+            <option value="2027">2027</option>
+          </SelectField>
+        </div>
+        <Callout tone={preview.created.length ? 'brand' : 'success'} icon={<CalendarDays />} title={preview.created.length ? `${preview.created.length} tenggat baru siap ditambahkan` : 'Seluruh jadwal baku sudah lengkap'}>
+          {preview.created.length
+            ? `${entity.flag} ${entity.jurisdictionName}: mencakup pelaporan masa/kuartalan dan SPT tahunan ${year}${preview.skippedExisting ? ` (${preview.skippedExisting} tenggat duplikat dilewati otomatis)` : ''}.`
+            : `Tidak ada tenggat baru untuk ${entity.legalName} tahun ${year}.`}
+        </Callout>
+        {preview.created.length > 0 && (
+          <ul className="max-h-52 overflow-y-auto rounded-lg border border-line divide-y divide-line text-xs">
+            {preview.created.slice(0, 12).map((ev) => (
+              <li key={ev.id} className="flex items-center justify-between gap-2 px-3.5 py-2">
+                <span className="text-ink truncate">{ev.title}</span>
+                <span className="font-mono text-ink-3 shrink-0">{ev.dueDate}</span>
+              </li>
+            ))}
+            {preview.created.length > 12 && (
+              <li className="px-3.5 py-2 text-ink-3">…dan {preview.created.length - 12} tenggat lainnya.</li>
+            )}
+          </ul>
+        )}
+      </div>
+    </Dialog>
   );
 }
 
@@ -196,6 +362,8 @@ export function CalendarPage() {
   const [type, setType] = useState('all');
   const [showDone, setShowDone] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const now = new Date();
   const [cursor, setCursor] = useState({ m: now.getMonth(), y: now.getFullYear() });
 
@@ -220,6 +388,9 @@ export function CalendarPage() {
         description={`${next30} tenggat dalam 30 hari${overdue ? ` · ${overdue} terlambat` : ''}. Status dihitung otomatis dari tanggal jatuh tempo.`}
         actions={
           <>
+            <Button variant="secondary" icon={<CalendarPlus />} onClick={() => setGenerating(true)}>
+              Jadwal baku
+            </Button>
             <Button
               icon={<Download />}
               onClick={() => {
@@ -281,7 +452,7 @@ export function CalendarPage() {
             </div>
             <div className="overflow-x-auto">
               <div className="min-w-[700px]">
-                <MonthGrid events={filtered} month={cursor.m} year={cursor.y} />
+                <MonthGrid events={filtered} month={cursor.m} year={cursor.y} onSelectEvent={setSelectedEvent} />
               </div>
             </div>
             <div className="px-5 py-3 border-t border-line flex flex-wrap items-center gap-4 text-xs text-ink-3">
@@ -341,6 +512,8 @@ export function CalendarPage() {
         </div>
       )}
       <AddEventDialog open={adding} onClose={() => setAdding(false)} />
+      <StatutoryGeneratorDialog open={generating} onClose={() => setGenerating(false)} />
+      <EventDetailDialog event={selectedEvent} onClose={() => setSelectedEvent(null)} />
     </div>
   );
 }

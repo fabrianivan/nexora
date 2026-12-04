@@ -2,9 +2,20 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Download, FileSearch, History, ListChecks, MessageSquareText, Scale, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
-import { RULES, groupRiskScore, isUnresolved, riskBand, type RiskFinding } from '@/lib/compliance';
-import { RECOMMENDATION_LABEL } from '@/lib/investigation';
+import { CheckCheck, Download, FileSearch, FileText, History, ListChecks, MessageSquareText, Scale, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import {
+  RULES,
+  applyCorrectionToItems,
+  canApprove,
+  decide,
+  groupRiskScore,
+  isCorrectionReflected,
+  isUnresolved,
+  markCorrectionApplied,
+  riskBand,
+  type RiskFinding,
+} from '@/lib/compliance';
+import { RECOMMENDATION_LABEL, type Investigation } from '@/lib/investigation';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { downloadFile, toCsv } from '@/lib/download';
@@ -15,6 +26,7 @@ import {
   Badge,
   BandLead,
   Button,
+  Callout,
   Card,
   ComplianceRing,
   EmptyState,
@@ -28,6 +40,7 @@ import { CycleFooter } from '@/shell/CycleFooter';
 import { CycleNext } from '@/shell/CycleNext';
 import { EntityName, ReviewBadge, ScopeToggle, SeverityBadge, useScopedIds, type Scope } from '../shared';
 import { DecisionPanel } from './DecisionPanel';
+import { DefenseDossierDialog } from './DefenseDossierDialog';
 import { Evidence } from './Evidence';
 import { InvestigationPanel } from './InvestigationPanel';
 import { RupiahTrailCard } from './RupiahTrail';
@@ -70,6 +83,7 @@ function CasePane({ finding }: { finding: RiskFinding }) {
   const ws = useWorkspace();
   const ui = useUi();
   const [tab, setTab] = useState<PaneTab>('evidence');
+  const [dossierOpen, setDossierOpen] = useState(false);
   const review = ws.reviewOf(finding.id);
   const inv = ws.compliance.investigations?.[finding.id];
   useEffect(() => setTab('evidence'), [finding.id]);
@@ -77,14 +91,19 @@ function CasePane({ finding }: { finding: RiskFinding }) {
   return (
     <Card>
       <div className="px-6 pt-5 pb-4 border-b border-line">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs text-ink-3"><EntityName id={finding.entityId} /></div>
             <h2 className="font-serif text-[28px] leading-8 text-ink mt-1">{finding.ruleName}</h2>
           </div>
-          <Button size="sm" icon={<MessageSquareText />} onClick={() => ui.askCopilot(CASE_QUESTIONS[0], { caseId: finding.id })}>
-            Tanya Copilot
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" icon={<FileText />} onClick={() => setDossierOpen(true)}>
+              {finding.country === 'ID' ? 'Berkas SP2DK' : 'Berkas pembelaan'}
+            </Button>
+            <Button size="sm" icon={<MessageSquareText />} onClick={() => ui.askCopilot(CASE_QUESTIONS[0], { caseId: finding.id })}>
+              Tanya Copilot
+            </Button>
+          </div>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <SeverityBadge severity={finding.severity} />
@@ -115,6 +134,7 @@ function CasePane({ finding }: { finding: RiskFinding }) {
           {tab === 'history' && <CaseHistory finding={finding} />}
         </div>
       </div>
+      <DefenseDossierDialog finding={finding} open={dossierOpen} onClose={() => setDossierOpen(false)} />
     </Card>
   );
 }
@@ -131,6 +151,7 @@ export function CasesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(paramId);
   const [rule, setRule] = useState('all');
   const [q, setQ] = useState('');
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
 
   const all = useMemo(() => ws.findings.filter((f) => ids.includes(f.entityId) && ws.canAccess(f.entityId)), [ws, ids]);
   const groups = useMemo(() => {
@@ -175,13 +196,110 @@ export function CasesPage() {
   const proposedCount = all.filter((f) => ws.reviewOf(f.id).status === 'proposed').length;
   const critical = open.filter((f) => f.severity === 'critical').length;
   const exposure = open.reduce((s, f) => s + toIdr(f.amountAtRisk, f.country), 0);
-  const pendingCorrections = all.filter((f) => {
+  const pendingCorrectionList = all.filter((f) => {
     const r = ws.reviewOf(f.id);
     return r.status === 'confirmed' && f.correction && !r.correctionApplied;
-  }).length;
+  });
+  const pendingCorrections = pendingCorrectionList.length;
+  const uninvestigatedOpen = open.filter((f) => !ws.compliance.investigations?.[f.id]);
+  const approvableList = all.filter((f) => canApprove(ws.reviewOf(f.id), ws.actor).ok);
   const score = groupRiskScore(all, ids, ws.compliance.reviews);
   const band = riskBand(score);
   const ruleOptions = Object.keys(RULES).filter((r) => all.some((f) => f.rule === r));
+
+  const runBatchInvestigation = async () => {
+    if (batchProgress || !uninvestigatedOpen.length) return;
+    const targets = uninvestigatedOpen;
+    setBatchProgress({ done: 0, total: targets.length });
+    const documents = ws.compliance.documents.filter((d) => ws.canAccess(d.doc.entityId));
+    const results: Record<string, Investigation> = {};
+    let succeeded = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const f = targets[i];
+      const entityName = ws.entityById(f.entityId)?.legalName ?? f.entityId;
+      try {
+        const res = await fetch('/api/investigate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ finding: f, documents, entityName }),
+        });
+        if (res.ok) {
+          results[f.id] = (await res.json()) as Investigation;
+          succeeded++;
+        }
+      } catch {
+        /* skip failed case */
+      }
+      setBatchProgress({ done: i + 1, total: targets.length });
+    }
+    if (succeeded > 0) {
+      ws.updateCompliance((s) => ({ ...s, investigations: { ...(s.investigations ?? {}), ...results } }));
+      ws.logAudit('BATCH_AI_INVESTIGATION', `${succeeded} kasus terbuka`, `Investigasi AI batch selesai untuk ${succeeded} dari ${targets.length} kasus.`);
+      ui.toast(`Investigasi selesai untuk ${succeeded} kasus terbuka.`);
+    } else {
+      ui.toast('Investigasi batch gagal dijalankan.', 'danger');
+    }
+    setBatchProgress(null);
+  };
+
+  const batchApproveAll = () => {
+    if (!approvableList.length) return;
+    const updates: Record<string, ReturnType<typeof decide>> = {};
+    for (const f of approvableList) {
+      updates[f.id] = decide(ws.reviewOf(f.id), ws.actor, true, 'Disetujui melalui tinjauan batch checker.');
+    }
+    ws.updateCompliance((s) => ({ ...s, reviews: { ...s.reviews, ...updates } }));
+    ws.logAudit('BATCH_APPROVE_FINDINGS', `${approvableList.length} usulan kasus`, `Checker ${ws.persona.name} menyetujui ${approvableList.length} usulan maker.`);
+    ui.toast(`${approvableList.length} usulan disetujui oleh checker.`);
+  };
+
+  const applyAllConfirmedCorrections = () => {
+    if (!pendingCorrectionList.length) return;
+    const byEntity = new Map<string, RiskFinding[]>();
+    for (const f of pendingCorrectionList) {
+      byEntity.set(f.entityId, [...(byEntity.get(f.entityId) ?? []), f]);
+    }
+    const reviewUpdates: Record<string, ReturnType<typeof markCorrectionApplied>> = {};
+    for (const [entId, listForEnt] of byEntity.entries()) {
+      const calc = ws.calculationFor(entId);
+      let items = calc.items;
+      let mutated = false;
+      for (const f of listForEnt) {
+        if (!f.correction) continue;
+        const marker = `[${f.id}]`;
+        if (!isCorrectionReflected(items, f.correction, marker)) {
+          const hasLine = items.some((i) => i.accountCode === f.correction!.accountCode);
+          if (hasLine) {
+            const res = applyCorrectionToItems(items, f.correction, marker, f.ruleName);
+            items = res.items;
+            mutated = mutated || res.changed;
+          } else {
+            items = [
+              ...items,
+              {
+                id: `REC-${Date.now().toString(36).toUpperCase()}-${f.id.slice(0, 4)}`,
+                accountCode: f.correction.accountCode,
+                accountName: f.correction.accountName,
+                group: 'BEBAN_USAHA',
+                commercialAmount: f.correction.amount,
+                positiveCorrection: f.correction.amount,
+                negativeCorrection: 0,
+                fiscalAmount: 0,
+                correctionReason: `${f.ruleName} ${marker}`,
+                legalBasis: f.correction.basis,
+              },
+            ];
+            mutated = true;
+          }
+        }
+        reviewUpdates[f.id] = markCorrectionApplied(ws.reviewOf(f.id), ws.actor, `Akun ${f.correction.accountCode} · +${money(f.correction.amount, f.country)}`);
+      }
+      if (mutated) ws.setCalculation(entId, { ...calc, items });
+    }
+    ws.updateCompliance((s) => ({ ...s, reviews: { ...s.reviews, ...reviewUpdates } }));
+    ws.logAudit('BATCH_APPLY_CORRECTIONS', `${pendingCorrectionList.length} koreksi fiskal`, 'Seluruh koreksi dari kasus terkonfirmasi diterapkan ke rekonsiliasi.');
+    ui.toast(`${pendingCorrectionList.length} koreksi diterapkan ke rekonsiliasi.`, 'success', { label: 'Buka rekonsiliasi', onClick: () => router.push('/calculation') });
+  };
 
   const exportCasesCsv = () => {
     const rows = [
@@ -205,6 +323,18 @@ export function CasesPage() {
         description={`Setiap temuan mesin aturan menjadi satu kasus: bukti per field, investigasi AI, keputusan maker-checker, dan dampaknya ke SPT. ${ws.compliance.documents.filter((d) => ids.includes(d.doc.entityId)).length} dokumen diperiksa${ws.zScoreReady ? '' : '; Z-score butuh ≥ 5 invoice'}.`}
         actions={
           <>
+            {uninvestigatedOpen.length > 0 && (
+              <Button
+                variant="secondary"
+                icon={<Sparkles className="text-brand-600" />}
+                loading={Boolean(batchProgress)}
+                onClick={() => void runBatchInvestigation()}
+              >
+                {batchProgress
+                  ? `Menginvestigasi ${batchProgress.done}/${batchProgress.total}…`
+                  : `Investigasi semua (${uninvestigatedOpen.length})`}
+              </Button>
+            )}
             <Button icon={<Download />} onClick={exportCasesCsv}>
               Ekspor kasus
             </Button>
@@ -261,6 +391,38 @@ export function CasesPage() {
           </div>
         </div>
       </div>
+
+      {tab === 'proposed' && approvableList.length >= 2 && (
+        <Callout
+          tone="brand"
+          className="mb-4"
+          icon={<CheckCheck />}
+          title={`${approvableList.length} usulan siap disetujui sebagai checker`}
+          action={
+            <Button size="sm" variant="primary" icon={<CheckCheck />} onClick={batchApproveAll}>
+              Setujui semua ({approvableList.length})
+            </Button>
+          }
+        >
+          Anda merupakan checker independen yang berwenang untuk seluruh usulan ini. Usulan yang Anda ajukan sendiri tetap dikecualikan.
+        </Callout>
+      )}
+
+      {tab === 'done' && pendingCorrectionList.length >= 2 && (
+        <Callout
+          tone="brand"
+          className="mb-4"
+          icon={<Scale />}
+          title={`${pendingCorrectionList.length} koreksi fiskal terkonfirmasi belum masuk rekonsiliasi`}
+          action={
+            <Button size="sm" variant="primary" icon={<Scale />} onClick={applyAllConfirmedCorrections}>
+              Terapkan semua koreksi ({pendingCorrectionList.length})
+            </Button>
+          }
+        >
+          Terapkan seluruh koreksi positif sekaligus ke rekonsiliasi fiskal masing-masing entitas dengan jejak audit lengkap.
+        </Callout>
+      )}
 
       {list.length === 0 ? (
         <Card>

@@ -2,10 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle2, Inbox, Pencil, Search, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { Building2, CheckCircle2, Download, FileSpreadsheet, Inbox, Pencil, Search, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import type { TaxDocument } from '@/lib/domain';
 import { hasAiFields, lowestConfidence } from '@/lib/cases';
 import type { WorkspaceDocument } from '@/lib/compliance';
+import { downloadFile, toCsv } from '@/lib/download';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { dateShort, money } from '@/lib/format';
@@ -27,6 +28,7 @@ import {
   Select,
   Sheet,
   Table,
+  Tabs,
   TD,
   TH,
   THead,
@@ -37,7 +39,10 @@ import { CycleFooter } from '@/shell/CycleFooter';
 import { CycleNext } from '@/shell/CycleNext';
 import { EntityName, ScopeToggle, SeverityBadge, useScopedIds, type Scope } from '../shared';
 import { UploadDialog } from './UploadDialog';
+import { BulkImportDialog } from './BulkImportDialog';
+import { VendorDirectory } from './VendorDirectory';
 
+type DocTab = 'inbox' | 'vendors';
 type StatusFilter = 'all' | 'pending' | 'flagged' | 'verified';
 type TypeFilter = 'all' | 'e_invoice' | 'shareholder';
 
@@ -292,18 +297,26 @@ function DocumentSheet({ item, onClose }: { item: WorkspaceDocument | null; onCl
 
 export function DocumentsPage() {
   const ws = useWorkspace();
+  const ui = useUi();
   const router = useRouter();
   const params = useSearchParams();
   const [scope, setScope] = useState<Scope>(ws.isParentExec ? 'group' : 'entity');
   const ids = useScopedIds(scope);
+  const [docTab, setDocTab] = useState<DocTab>((params.get('tab') as DocTab) === 'vendors' ? 'vendors' : 'inbox');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [type, setType] = useState<TypeFilter>('all');
   const [q, setQ] = useState('');
   const [upload, setUpload] = useState(false);
+  const [bulkImport, setBulkImport] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const openId = params.get('d');
 
   const docs = useMemo(() => ws.compliance.documents.filter((d) => ids.includes(d.doc.entityId)), [ws.compliance.documents, ids]);
   const flagged = useMemo(() => new Set(ws.findings.flatMap((f) => f.documentIds)), [ws.findings]);
+  const vendorCount = useMemo(
+    () => new Set(docs.filter((d) => d.doc.type === 'e_invoice').map((d) => d.doc.counterparty.value.trim().toLowerCase())).size,
+    [docs],
+  );
   const rows = useMemo(() => {
     const term = q.trim().toLowerCase();
     return docs
@@ -335,17 +348,86 @@ export function DocumentsPage() {
     router.replace(`/documents${sp.toString() ? `?${sp}` : ''}`, { scroll: false });
   };
 
+  const visibleSelected = rows.filter((r) => selectedIds.has(r.doc.id));
+  const allVisibleSelected = rows.length > 0 && visibleSelected.length === rows.length;
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        rows.forEach((r) => next.delete(r.doc.id));
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        rows.forEach((r) => next.add(r.doc.id));
+        return next;
+      });
+    }
+  };
+
+  const bulkVerify = () => {
+    const toVerify = visibleSelected.filter((r) => r.status !== 'verified');
+    if (!toVerify.length) {
+      ui.toast('Semua dokumen terpilih sudah terverifikasi.', 'info');
+      return;
+    }
+    const idSet = new Set(toVerify.map((r) => r.doc.id));
+    ws.updateCompliance((s) => ({
+      ...s,
+      documents: s.documents.map((d) => (idSet.has(d.doc.id) ? { ...d, status: 'verified' } : d)),
+    }));
+    ws.logAudit('BULK_VERIFY_DOCUMENTS', `${toVerify.length} dokumen`, 'Verifikasi massal dokumen transaksi dari inbox.');
+    ui.toast(`${toVerify.length} dokumen diverifikasi.`);
+    setSelectedIds(new Set());
+  };
+
+  const exportDocsCsv = (subset: WorkspaceDocument[]) => {
+    const csvRows = [
+      ['id', 'entitas', 'jenis', 'nomor', 'tanggal', 'lawan_transaksi', 'identitas_pajak', 'dpp', 'pajak', 'total', 'status', 'tervalidasi'],
+      ...subset.map((w) => [
+        w.doc.id,
+        ws.entityById(w.doc.entityId)?.legalName ?? w.doc.entityId,
+        DOC_TYPE_LABEL[w.doc.type],
+        w.doc.number.value,
+        w.doc.date.value,
+        w.doc.counterparty.value,
+        w.doc.counterpartyTaxId.value,
+        w.doc.taxableBase.value,
+        w.doc.taxAmount.value,
+        w.doc.totalAmount.value,
+        w.status,
+        w.doc.taxIdValidated ? 'ya' : 'tidak',
+      ]),
+    ];
+    downloadFile(`nexora-dokumen-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(csvRows as (string | number)[][]), 'text/csv');
+    ws.logAudit('EXPORT_DOCUMENTS_CSV', `${subset.length} dokumen`, 'Daftar dokumen diekspor ke CSV.');
+    ui.toast(`${subset.length} dokumen diekspor ke CSV.`);
+  };
+
   return (
     <div>
       <PageHeader
         next={<CycleNext current="/documents" />}
         eyebrow={<span>Langkah 2 dari 6 · Siklus kepatuhan</span>}
         title="Dokumen"
-        description="Faktur, invoice, dan register pemegang saham. Field hasil ekstraksi AI ditandai dengan keyakinannya; setiap dokumen otomatis dianalisis mesin aturan."
+        description="Faktur, invoice, dan register pemegang saham. Unggah satuan dengan ekstraksi AI atau impor massal CSV/e-Faktur; setiap dokumen langsung dianalisis mesin aturan dan dipetakan ke direktori vendor."
         actions={
-          <Button variant="primary" icon={<Upload />} onClick={() => setUpload(true)}>
-            Unggah dokumen
-          </Button>
+          <>
+            <Button icon={<FileSpreadsheet />} onClick={() => setBulkImport(true)}>
+              Impor CSV massal
+            </Button>
+            <Button variant="primary" icon={<Upload />} onClick={() => setUpload(true)}>
+              Unggah dokumen
+            </Button>
+          </>
         }
       />
 
@@ -375,7 +457,10 @@ export function DocumentsPage() {
             detail: 'Belum masuk status terverifikasi',
             icon: <Inbox />,
             tone: pending ? 'warning' : undefined,
-            onClick: () => setStatus('pending'),
+            onClick: () => {
+              setDocTab('inbox');
+              setStatus('pending');
+            },
           },
           {
             label: 'Keyakinan ekstraksi',
@@ -394,90 +479,147 @@ export function DocumentsPage() {
         ]}
       />
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-3 px-5 py-3.5 border-b border-line">
-          <ScopeToggle value={scope} onChange={setScope} />
-          <Segmented<StatusFilter>
-            value={status}
-            onChange={setStatus}
-            items={[
-              { id: 'all', label: 'Semua' },
-              { id: 'pending', label: 'Perlu verifikasi', count: pending },
-              { id: 'flagged', label: 'Terkait kasus', count: flaggedCount },
-              { id: 'verified', label: 'Terverifikasi' },
-            ]}
-          />
-          <div className="w-44">
-            <Select value={type} onChange={(e) => setType(e.target.value as TypeFilter)} aria-label="Jenis dokumen">
-              <option value="all">Semua jenis</option>
-              <option value="e_invoice">e-Faktur / invoice</option>
-              <option value="shareholder">Register saham</option>
-            </Select>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <Tabs<DocTab>
+          value={docTab}
+          onChange={setDocTab}
+          items={[
+            { id: 'inbox', label: 'Inbox dokumen', icon: <Inbox />, count: docs.length },
+            { id: 'vendors', label: 'Direktori vendor', icon: <Building2 />, count: vendorCount },
+          ]}
+        />
+        <ScopeToggle value={scope} onChange={setScope} />
+      </div>
+
+      {docTab === 'vendors' ? (
+        <VendorDirectory scopedIds={ids} onOpenDocument={(id) => setOpen(id)} />
+      ) : (
+        <Card>
+          <div className="flex flex-wrap items-center gap-3 px-5 py-3.5 border-b border-line">
+            <Segmented<StatusFilter>
+              value={status}
+              onChange={setStatus}
+              items={[
+                { id: 'all', label: 'Semua' },
+                { id: 'pending', label: 'Perlu verifikasi', count: pending },
+                { id: 'flagged', label: 'Terkait kasus', count: flaggedCount },
+                { id: 'verified', label: 'Terverifikasi' },
+              ]}
+            />
+            <div className="w-44">
+              <Select value={type} onChange={(e) => setType(e.target.value as TypeFilter)} aria-label="Jenis dokumen">
+                <option value="all">Semua jenis</option>
+                <option value="e_invoice">e-Faktur / invoice</option>
+                <option value="shareholder">Register saham</option>
+              </Select>
+            </div>
+            <div className="w-full sm:w-64 sm:ml-auto">
+              <Input leading={<Search />} placeholder="Nomor, vendor, NPWP…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cari dokumen" />
+            </div>
+            <Button size="sm" variant="ghost" icon={<Download />} onClick={() => exportDocsCsv(rows)} disabled={!rows.length}>
+              Ekspor CSV
+            </Button>
           </div>
-          <div className="w-full sm:w-72 sm:ml-auto">
-            <Input leading={<Search />} placeholder="Nomor, vendor, NPWP…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cari dokumen" />
-          </div>
-        </div>
-        {rows.length === 0 ? (
-          <EmptyState icon={<Inbox />} title="Tidak ada dokumen" description="Ubah filter atau unggah dokumen baru." action={<Button icon={<Upload />} onClick={() => setUpload(true)}>Unggah dokumen</Button>} />
-        ) : (
-          <Table>
-            <THead>
-              <tr>
-                <TH>Dokumen</TH>
-                {scope === 'group' && <TH>Entitas</TH>}
-                <TH>Tanggal</TH>
-                <TH align="right">Nilai</TH>
-                <TH align="right">Keyakinan</TH>
-                <TH>Status</TH>
-              </tr>
-            </THead>
-            <tbody>
-              {rows.map((w) => {
-                const d = w.doc;
-                const fs = ws.findings.filter((f) => f.documentIds.includes(d.id));
-                const worst = fs.sort((a, b) => b.score - a.score)[0];
-                return (
-                  <TR key={d.id} onClick={() => setOpen(d.id)} selected={openId === d.id}>
-                    <TD>
-                      <div className="min-w-0">
-                        <div className="text-ink font-medium truncate max-w-[300px]">{d.counterparty.value}</div>
-                        <div className="text-xs text-ink-3 truncate"><span className="font-mono">{d.number.value}</span> · {DOC_TYPE_LABEL[d.type]}</div>
-                      </div>
-                    </TD>
-                    {scope === 'group' && (
-                      <TD className="max-w-[200px]"><EntityName id={d.entityId} short /></TD>
-                    )}
-                    <TD className="whitespace-nowrap">{dateShort(d.date.value)}</TD>
-                    <TD align="right">
-                      {d.type === 'e_invoice' ? (
-                        <>
-                          <div className="text-ink">{money(d.totalAmount.value, d.country)}</div>
-                          <div className="text-xs text-ink-3">pajak {money(d.taxAmount.value, d.country)}</div>
-                        </>
-                      ) : (
-                        <span className="text-ink-3">{d.ownershipPercentage.value}% saham</span>
+          {visibleSelected.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-brand-50/70 border-b border-brand-200/70 text-xs">
+              <span className="font-medium text-brand-900">
+                {visibleSelected.length} dokumen dipilih
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="xs" variant="primary" icon={<CheckCircle2 />} onClick={bulkVerify}>
+                  Verifikasi terpilih ({visibleSelected.filter((r) => r.status !== 'verified').length})
+                </Button>
+                <Button size="xs" icon={<Download />} onClick={() => exportDocsCsv(visibleSelected)}>
+                  Ekspor pilihan
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                  Bersihkan
+                </Button>
+              </div>
+            </div>
+          )}
+          {rows.length === 0 ? (
+            <EmptyState icon={<Inbox />} title="Tidak ada dokumen" description="Ubah filter atau unggah dokumen baru." action={<Button icon={<Upload />} onClick={() => setUpload(true)}>Unggah dokumen</Button>} />
+          ) : (
+            <Table>
+              <THead>
+                <tr>
+                  <TH className="w-9">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua dokumen"
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      className="size-4 accent-brand-600 cursor-pointer align-middle"
+                    />
+                  </TH>
+                  <TH>Dokumen</TH>
+                  {scope === 'group' && <TH>Entitas</TH>}
+                  <TH>Tanggal</TH>
+                  <TH align="right">Nilai</TH>
+                  <TH align="right">Keyakinan</TH>
+                  <TH>Status</TH>
+                </tr>
+              </THead>
+              <tbody>
+                {rows.map((w) => {
+                  const d = w.doc;
+                  const fs = ws.findings.filter((f) => f.documentIds.includes(d.id));
+                  const worst = fs.sort((a, b) => b.score - a.score)[0];
+                  return (
+                    <TR key={d.id} onClick={() => setOpen(d.id)} selected={openId === d.id}>
+                      <TD className="w-9">
+                        <span onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih ${d.number.value}`}
+                            checked={selectedIds.has(d.id)}
+                            onChange={() => toggleRow(d.id)}
+                            className="size-4 accent-brand-600 cursor-pointer align-middle"
+                          />
+                        </span>
+                      </TD>
+                      <TD>
+                        <div className="min-w-0">
+                          <div className="text-ink font-medium truncate max-w-[300px]">{d.counterparty.value}</div>
+                          <div className="text-xs text-ink-3 truncate"><span className="font-mono">{d.number.value}</span> · {DOC_TYPE_LABEL[d.type]}</div>
+                        </div>
+                      </TD>
+                      {scope === 'group' && (
+                        <TD className="max-w-[200px]"><EntityName id={d.entityId} short /></TD>
                       )}
-                    </TD>
-                    <TD align="right"><ConfidenceCell doc={d} /></TD>
-                    <TD>
-                      <div className="flex items-center gap-1.5">
-                        {worst ? <SeverityBadge severity={worst.severity} /> : null}
-                        {w.status !== 'verified' && <Badge tone="warning" dot>Perlu verifikasi</Badge>}
-                        {!worst && w.status === 'verified' && <Badge tone="success" dot>Bersih</Badge>}
-                      </div>
-                    </TD>
-                  </TR>
-                );
-              })}
-            </tbody>
-          </Table>
-        )}
-      </Card>
+                      <TD className="whitespace-nowrap">{dateShort(d.date.value)}</TD>
+                      <TD align="right">
+                        {d.type === 'e_invoice' ? (
+                          <>
+                            <div className="text-ink">{money(d.totalAmount.value, d.country)}</div>
+                            <div className="text-xs text-ink-3">pajak {money(d.taxAmount.value, d.country)}</div>
+                          </>
+                        ) : (
+                          <span className="text-ink-3">{d.ownershipPercentage.value}% saham</span>
+                        )}
+                      </TD>
+                      <TD align="right"><ConfidenceCell doc={d} /></TD>
+                      <TD>
+                        <div className="flex items-center gap-1.5">
+                          {worst ? <SeverityBadge severity={worst.severity} /> : null}
+                          {w.status !== 'verified' && <Badge tone="warning" dot>Perlu verifikasi</Badge>}
+                          {!worst && w.status === 'verified' && <Badge tone="success" dot>Bersih</Badge>}
+                        </div>
+                      </TD>
+                    </TR>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+      )}
 
       <CycleFooter current="/documents" />
       <DocumentSheet item={openItem} onClose={() => setOpen(null)} />
       <UploadDialog open={upload} onClose={() => setUpload(false)} onSaved={(id) => setOpen(id)} />
+      <BulkImportDialog open={bulkImport} onClose={() => setBulkImport(false)} />
     </div>
   );
 }

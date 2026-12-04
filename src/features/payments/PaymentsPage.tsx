@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, Copy, Landmark, Plus, ReceiptText, Wallet, AlertTriangle } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Copy, Download, Landmark, Plus, Printer, ReceiptText, Wallet, AlertTriangle } from 'lucide-react';
 import type { CountryCode } from '@/data/multiCountryTaxData';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
+import { downloadFile, toCsv } from '@/lib/download';
 import { daysUntil, dateShort, money, moneyCompact, relativeDays } from '@/lib/format';
 import { toIdr, FX_NOTE } from '@/lib/fx';
 import { paymentStatus } from '@/lib/schedule';
@@ -15,12 +16,16 @@ import {
   Button,
   Callout,
   Card,
+  CardBody,
+  CardHeader,
+  ColumnChart,
   ComplianceRing,
   DescriptionList,
   Dialog,
   EmptyState,
   MetricBand,
   PageHeader,
+  SERIES,
   Segmented,
   SelectField,
   Table,
@@ -92,7 +97,12 @@ function PayDialog({ p, onClose }: { p: PaymentLiability | null; onClose: () => 
       description={`${entity.flag} ${entity.legalName}`}
       footer={
         paid ? (
-          <Button onClick={onClose}>Tutup</Button>
+          <>
+            <Button variant="ghost" icon={<Printer />} onClick={() => window.print()}>
+              Cetak BPN / bukti setor
+            </Button>
+            <Button variant="primary" onClick={onClose}>Tutup</Button>
+          </>
         ) : (
           <>
             <Button variant="ghost" onClick={onClose}>Batal</Button>
@@ -137,7 +147,31 @@ function PayDialog({ p, onClose }: { p: PaymentLiability | null; onClose: () => 
           </div>
         )}
         {paid ? (
-          <Callout tone="success" icon={<CheckCircle2 />} title={`NTPN ${p.ntpn}`}>Dibayar {p.paidAt}</Callout>
+          <div className="space-y-3">
+            <Callout tone="success" icon={<CheckCircle2 />} title={`NTPN / Referensi: ${p.ntpn}`}>
+              Bukti penerimaan negara sah tercatat pada {p.paidAt}.
+            </Callout>
+            <div className="rounded-lg border border-line bg-subtle p-4 text-xs space-y-2">
+              <div className="flex items-center justify-between border-b border-line pb-2">
+                <span className="font-semibold text-ink">
+                  {country === 'ID' ? 'BUKTI PENERIMAAN NEGARA (MPN G3)' : 'TAX PAYMENT SETTLEMENT RECEIPT'}
+                </span>
+                <Badge tone="success">LUNAS</Badge>
+              </div>
+              <div className="grid grid-cols-2 gap-y-1.5 gap-x-4 text-ink-2">
+                <div>Wajib Pajak: <strong className="text-ink">{entity.legalName}</strong></div>
+                <div>NPWP/ID: <span className="font-mono text-ink">{entity.taxId.split('(')[0].trim()}</span></div>
+                <div>KAP-KJS: <span className="font-mono text-ink">{p.kapKjs}</span></div>
+                <div>Masa Pajak: <span className="text-ink">{p.period}</span></div>
+                <div>Kode Billing: <span className="font-mono text-ink">{p.billingCode ?? '—'}</span></div>
+                <div>NTPN: <span className="font-mono font-semibold text-ink">{p.ntpn}</span></div>
+              </div>
+              <div className="pt-2 border-t border-line flex items-center justify-between">
+                <span className="text-ink-3">Nominal disetor</span>
+                <span className="font-serif text-base font-semibold text-ink num">{money(p.amount, country)}</span>
+              </div>
+            </div>
+          </div>
         ) : p.billingCode ? (
           <>
             <div>
@@ -245,6 +279,69 @@ export function PaymentsPage() {
   // Settlement progress by value, so a large unpaid liability cannot hide behind many small paid ones.
   const settledPct = paidIdr + openIdr > 0 ? Math.round((paidIdr / (paidIdr + openIdr)) * 100) : 100;
   const settledTone = late.length ? 'rose' : settledPct >= 90 ? 'emerald' : 'amber';
+  const unbilledOpen = open.filter((p) => !p.billingCode);
+
+  const cashFlowSeries = useMemo(() => {
+    const byMonth = new Map<string, { paid: number; open: number }>();
+    for (const p of list) {
+      const key = p.dueDate.slice(0, 7);
+      const cur = byMonth.get(key) ?? { paid: 0, open: 0 };
+      const idr = toIdr(p.amount, country(p.entityId));
+      if (p.status === 'Dibayar') cur.paid += idr;
+      else cur.open += idr;
+      byMonth.set(key, cur);
+    }
+    const keys = [...byMonth.keys()].sort();
+    const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return {
+      categories: keys.map((k) => {
+        const [y, m] = k.split('-').map(Number);
+        return `${MONTH_SHORT[(m || 1) - 1]} ${String(y).slice(-2)}`;
+      }),
+      paid: keys.map((k) => byMonth.get(k)!.paid),
+      open: keys.map((k) => byMonth.get(k)!.open),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, ws.entities]);
+
+  const issueBulkBilling = () => {
+    if (!unbilledOpen.length) return;
+    const idSet = new Set(unbilledOpen.map((p) => p.id));
+    let seq = 0;
+    ws.setPayments(
+      ws.payments.map((p) => {
+        if (!idSet.has(p.id)) return p;
+        seq += 1;
+        const c = country(p.entityId);
+        const code = c === 'ID' ? `0${(Date.now() + seq).toString().slice(-14)}` : `${c}-${(Date.now() + seq).toString(36).toUpperCase()}`;
+        return { ...p, billingCode: code };
+      }),
+    );
+    ws.logAudit('BULK_ISSUE_BILLING', `${unbilledOpen.length} kewajiban`, `Kode billing diterbitkan massal untuk ${unbilledOpen.length} kewajiban pajak.`);
+    ui.toast(`${unbilledOpen.length} kode billing diterbitkan (berlaku 7 hari).`);
+  };
+
+  const exportPaymentsCsv = () => {
+    const csvRows = [
+      ['id', 'entitas', 'jenis_pajak', 'kap_kjs', 'periode', 'jatuh_tempo', 'jumlah', 'status', 'kode_billing', 'ntpn', 'tanggal_bayar'],
+      ...list.map((p) => [
+        p.id,
+        ws.entityById(p.entityId)?.legalName ?? p.entityId,
+        p.taxType,
+        p.kapKjs,
+        p.period,
+        p.dueDate,
+        p.amount,
+        paymentStatus(p),
+        p.billingCode ?? '',
+        p.ntpn ?? '',
+        p.paidAt ?? '',
+      ]),
+    ];
+    downloadFile(`nexora-pembayaran-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(csvRows as (string | number)[][]), 'text/csv');
+    ws.logAudit('EXPORT_PAYMENTS_CSV', `${list.length} kewajiban`, 'Buku besar pembayaran pajak diekspor ke CSV.');
+    ui.toast(`${list.length} kewajiban diekspor ke CSV.`);
+  };
 
   return (
     <div>
@@ -252,8 +349,20 @@ export function PaymentsPage() {
         next={<CycleNext current="/payments" />}
         eyebrow={<span>Langkah 6 dari 6 · Siklus kepatuhan</span>}
         title="Pembayaran"
-        description="Kewajiban setor seluruh yurisdiksi: kode billing, bukti penerimaan (NTPN), dan estimasi sanksi keterlambatan."
-        actions={<Button variant="primary" icon={<Plus />} onClick={() => setAdding(true)}>Tambah kewajiban</Button>}
+        description="Kewajiban setor seluruh yurisdiksi: kode billing, bukti penerimaan (NTPN), proyeksi arus kas pajak, dan estimasi sanksi keterlambatan."
+        actions={
+          <>
+            {unbilledOpen.length > 0 && (
+              <Button variant="secondary" icon={<ReceiptText />} onClick={issueBulkBilling}>
+                Terbitkan {unbilledOpen.length} billing
+              </Button>
+            )}
+            <Button icon={<Download />} onClick={exportPaymentsCsv} disabled={!list.length}>
+              Ekspor CSV
+            </Button>
+            <Button variant="primary" icon={<Plus />} onClick={() => setAdding(true)}>Tambah kewajiban</Button>
+          </>
+        }
       />
 
       <MetricBand
@@ -327,6 +436,27 @@ export function PaymentsPage() {
           </Callout>
         );
       })()}
+
+      {cashFlowSeries.categories.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader
+            title="Proyeksi arus kas setoran pajak per bulan"
+            description="Perbandingan kewajiban lunas dan belum disetor berdasarkan bulan jatuh tempo (ekuivalen IDR)."
+          />
+          <CardBody>
+            <ColumnChart
+              title="Proyeksi arus kas pajak bulanan"
+              categories={cashFlowSeries.categories}
+              series={[
+                { name: 'Sudah disetor (NTPN)', color: SERIES[3], values: cashFlowSeries.paid },
+                { name: 'Belum disetor', color: SERIES[1], values: cashFlowSeries.open },
+              ]}
+              format={(v) => moneyCompact(v)}
+              height={190}
+            />
+          </CardBody>
+        </Card>
+      )}
 
       <Card>
         <div className="flex flex-wrap items-center gap-3 px-5 py-3.5 border-b border-line">

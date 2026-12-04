@@ -75,15 +75,32 @@ export function DecisionPanel({ finding }: { finding: RiskFinding }) {
 
   const calc = ws.calculationFor(finding.entityId);
   const reflected = finding.correction ? isCorrectionReflected(calc.items, finding.correction, `[${finding.id}]`) : false;
-  const canApplyHere = Boolean(finding.correction && calc.items.some((i) => i.accountCode === finding.correction?.accountCode));
+  const hasAccountLine = Boolean(finding.correction && calc.items.some((i) => i.accountCode === finding.correction?.accountCode));
+  const canApplyHere = Boolean(finding.correction);
 
   const applyCorrection = () => {
     if (!finding.correction) return;
     if (!reflected) {
-      const { items, changed } = applyCorrectionToItems(calc.items, finding.correction, `[${finding.id}]`, finding.ruleName);
-      if (changed) ws.setCalculation(finding.entityId, { ...calc, items });
+      if (hasAccountLine) {
+        const { items, changed } = applyCorrectionToItems(calc.items, finding.correction, `[${finding.id}]`, finding.ruleName);
+        if (changed) ws.setCalculation(finding.entityId, { ...calc, items });
+      } else {
+        const newLine = {
+          id: `REC-${Date.now().toString(36).toUpperCase()}`,
+          accountCode: finding.correction.accountCode,
+          accountName: finding.correction.accountName,
+          group: 'BEBAN_USAHA' as const,
+          commercialAmount: finding.correction.amount,
+          positiveCorrection: finding.correction.amount,
+          negativeCorrection: 0,
+          fiscalAmount: 0,
+          correctionReason: `${finding.ruleName} [${finding.id}]`,
+          legalBasis: finding.correction.basis,
+        };
+        ws.setCalculation(finding.entityId, { ...calc, items: [...calc.items, newLine] });
+      }
     }
-    const detail = `Akun ${finding.correction.accountCode} · +${money(finding.correction.amount, finding.country)}${reflected ? ' (sudah tercermin)' : ''}`;
+    const detail = `Akun ${finding.correction.accountCode} · +${money(finding.correction.amount, finding.country)}${reflected ? ' (sudah tercermin)' : hasAccountLine ? '' : ' (baris akun baru ditambahkan)'}`;
     write(markCorrectionApplied(review, ws.actor, detail));
     ws.logAudit('APPLY_FISCAL_CORRECTION', target, detail);
     ui.toast(reflected ? 'Ditandai: koreksi sudah tercermin di rekonsiliasi.' : 'Koreksi fiskal diterapkan ke rekonsiliasi.', 'success', { label: 'Buka rekonsiliasi', onClick: () => router.push('/calculation') });

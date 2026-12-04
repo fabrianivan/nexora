@@ -194,3 +194,65 @@ test('entity directory shows reusable profiles and multiple roles', async ({ pag
   await page.getByText('Marcus Tan Wei Ming').first().click();
   await expect(page.getByRole('heading', { name: 'Peran di seluruh ruang kerja' })).toBeVisible();
 });
+
+test('bulk CSV import previews new fraud rules and vendor directory scores counterparties', async ({ page }) => {
+  await page.goto('/documents');
+  await page.getByRole('button', { name: 'Impor CSV massal' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /Muat contoh ID/ }).click();
+  await expect(dialog.getByText(/3 baris valid/)).toBeVisible();
+  await expect(dialog.getByText(/Duplikasi nomor faktur/).first()).toBeVisible();
+  await dialog.getByRole('button', { name: /Impor 3 dokumen/ }).click();
+  await expect(page.getByText(/3 dokumen diimpor/)).toBeVisible();
+
+  await page.getByRole('tab', { name: /Direktori vendor/ }).click();
+  await expect(page.getByText('PT Sinar Logistik Nusantara').first()).toBeVisible();
+  await expect(page.getByText('Konflik ID').first()).toBeVisible();
+});
+
+test('SP2DK defense dossier and batch investigation work on Kasus', async ({ page }) => {
+  await page.goto('/cases');
+  await page.getByRole('option').filter({ hasText: 'PT Awan Data Indonesia' }).first().click();
+  await page.getByRole('button', { name: 'Berkas SP2DK' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Kertas Kerja Pembelaan/)).toBeVisible();
+  await expect(dialog.getByText('Daftar kelengkapan bukti pemeriksaan')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Tutup' }).click();
+
+  await page.getByRole('button', { name: /Investigasi semua/ }).click();
+  await expect(page.getByText(/Investigasi selesai untuk/)).toBeVisible();
+});
+
+test('live VAT inbox, WHT scheduling bridge, and SPT Lampiran IV/V work end-to-end', async ({ page }) => {
+  await page.goto('/calculation?tab=vat');
+  await expect(page.getByText(/Rekonsiliasi PPN masukan dari dokumen \(live\)/)).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Pemotongan pajak' }).click();
+  await page.getByLabel('Penerima / vendor (opsional)').fill('PT Mitra Audit');
+  await page.getByRole('button', { name: 'Buat kewajiban & tenggat' }).click();
+  await expect(page.getByText(/dijadwalkan di Pembayaran & Kalender/)).toBeVisible();
+
+  await page.goto('/tax-return');
+  await page.getByRole('tab', { name: /Lampiran IV/ }).click();
+  await page.getByRole('tab', { name: /Lampiran V/ }).click();
+  await expect(page.getByText(/Total kepemilikan badan tercatat/)).toBeVisible();
+});
+
+test('consolidated board report, statutory calendar generator, and workspace-aware copilot', async ({ page }) => {
+  await page.goto('/reports?tab=board');
+  await expect(page.getByText('Matriks konsolidasi pajak per entitas')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Unduh memo direksi/ })).toBeVisible();
+
+  await page.goto('/calendar');
+  await page.getByRole('button', { name: 'Jadwal baku' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/25 tenggat baru siap ditambahkan/)).toBeVisible();
+  await dialog.getByRole('button', { name: /Tambahkan 25 tenggat/ }).click();
+  await expect(page.getByText(/25 tenggat pajak baku tahun 2027 ditambahkan/)).toBeVisible();
+
+  await page.getByRole('button', { name: /Copilot/ }).first().click();
+  const panel = page.getByRole('dialog');
+  await panel.getByRole('button', { name: /Posisi PPh badan & kurang bayar saat ini/ }).click();
+  await expect(panel.getByText(/Posisi rekonsiliasi & PPh badan saat ini/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Rekonsiliasi ·/ })).toBeVisible();
+});

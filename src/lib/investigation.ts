@@ -21,7 +21,8 @@ export type ToolName =
   | 'same_day_invoices'
   | 'shareholder_register'
   | 'extraction_confidence'
-  | 'einvoice_uuid';
+  | 'einvoice_uuid'
+  | 'duplicate_check';
 
 export type Signal = 'risk' | 'clear' | 'info';
 
@@ -269,6 +270,30 @@ const TOOLS: Record<ToolName, ToolSpec> = {
       };
     },
   },
+  duplicate_check: {
+    description: 'Check whether an invoice number appears more than once in the finding entity.',
+    params: { number: 'Invoice number' },
+    required: ['number'],
+    run(args, ctx) {
+      const target = (args.number ?? '').trim().toUpperCase();
+      if (!target) return notFound('Nomor faktur');
+      const matches = ctx.documents
+        .map((d) => d.doc)
+        .filter((d) => d.type === 'e_invoice' && d.entityId === ctx.finding.entityId && d.number.value.trim().toUpperCase() === target);
+      if (!matches.length) return notFound(`Faktur ${args.number}`);
+      const dup = matches.length > 1;
+      const c = matches[0].country;
+      const excess = dup ? matches.slice(1).reduce((s, d) => s + d.totalAmount.value, 0) : 0;
+      return {
+        title: `Cek duplikasi · ${matches[0].number.value}`,
+        summary: dup
+          ? `${matches[0].number.value} muncul ${matches.length} kali di entitas ini (${matches.map((m) => m.id).join(', ')}); potensi nilai ganda ${money(excess, c)}.`
+          : `${matches[0].number.value} hanya tercatat 1 kali di entitas ini.`,
+        signal: dup ? 'risk' : 'clear',
+        data: { count: matches.length, ids: matches.map((m) => m.id), excess },
+      };
+    },
+  },
 };
 
 export const TOOL_NAMES = Object.keys(TOOLS) as ToolName[];
@@ -349,6 +374,36 @@ export function offlinePlan(ctx: ToolContext): { tool: ToolName; args: Record<st
         { tool: 'vendor_history', args: { name: vendor } },
         { tool: 'tax_math', args: { documentId: id } },
       ];
+    case 'DUPLICATE_INVOICE':
+      return [
+        { tool: 'duplicate_check', args: { number: primary.number.value } },
+        { tool: 'vendor_master', args: { name: vendor, taxId: primary.counterpartyTaxId.value } },
+        { tool: 'supporting_docs', args: { documentId: id } },
+      ];
+    case 'INVALID_TAX_ID_FORMAT':
+      return [
+        { tool: 'vendor_master', args: { name: vendor } },
+        { tool: 'extraction_confidence', args: { documentId: id } },
+        { tool: 'supporting_docs', args: { documentId: id } },
+      ];
+    case 'FUTURE_DATED_INVOICE':
+      return [
+        { tool: 'supporting_docs', args: { documentId: id } },
+        { tool: 'extraction_confidence', args: { documentId: id } },
+        { tool: 'vendor_history', args: { name: vendor } },
+      ];
+    case 'ROUND_AMOUNT_RISK':
+      return [
+        { tool: 'supporting_docs', args: { documentId: id } },
+        { tool: 'vendor_history', args: { name: vendor } },
+        { tool: 'tax_math', args: { documentId: id } },
+      ];
+    case 'SELF_INVOICING':
+      return [
+        { tool: 'vendor_master', args: { taxId: primary.counterpartyTaxId.value } },
+        { tool: 'supporting_docs', args: { documentId: id } },
+        { tool: 'extraction_confidence', args: { documentId: id } },
+      ];
     case 'XV_TAXID':
     case 'XV_NAME':
       return [
@@ -372,6 +427,11 @@ const OPEN_QUESTIONS: Record<string, string[]> = {
   Z_SCORE: ['Apakah ada kontrak atau addendum yang menjelaskan lonjakan nilai?', 'Apakah barang/jasa sudah diterima pada periode yang sama (pisah batas)?'],
   MYINVOIS_UUID: ['Apakah pemasok sudah wajib e-invoice pada tanggal transaksi?', 'Bisakah pemasok menerbitkan ulang e-invoice tervalidasi?'],
   NON_DEDUCTIBLE: ['Apakah ada daftar nominatif atau bukti pengeluaran?', 'Apakah biaya ini terkait langsung dengan kegiatan usaha?'],
+  DUPLICATE_INVOICE: ['Apakah faktur duplikat sudah sempat dikreditkan di SPT Masa PPN?', 'Apakah pembayaran ganda telah ditransfer ke vendor?'],
+  INVALID_TAX_ID_FORMAT: ['Apakah ada kesalahan OCR pada digit NPWP/UEN/TIN?', 'Sudahkah vendor menyerahkan surat pengukuhan PKP / NPWP 16 digit terbaru?'],
+  FUTURE_DATED_INVOICE: ['Kapan tanggal penyerahan barang/jasa atau BAST yang sebenarnya?', 'Apakah faktur perlu dipindahkan ke masa pajak berikutnya?'],
+  ROUND_AMOUNT_RISK: ['Apakah tersedia rincian timesheet, kontrak, atau berita acara penyelesaian pekerjaan?'],
+  SELF_INVOICING: ['Apakah NPWP penjual tertukar dengan NPWP pembeli saat input data?', 'Apakah transaksi ini memiliki substansi pengiriman barang/jasa dari pihak ketiga?'],
   XV_TAXID: ['NPWP mana yang terdaftar di master vendor dan Coretax?'],
   XV_NAME: ['Apakah kedua nama adalah entitas yang sama (perubahan nama/afiliasi)?'],
   XV_OWNERSHIP: ['Apakah akta perubahan terakhir sudah tercermin di AHU Online?', 'Apakah ada pengalihan saham yang belum dicatat?'],

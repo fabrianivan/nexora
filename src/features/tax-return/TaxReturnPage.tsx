@@ -29,7 +29,15 @@ import { Badge, Button, Callout, Card, CardBody, CardHeader, PageHeader, Table, 
 import { CycleFooter } from '@/shell/CycleFooter';
 import { CycleNext } from '@/shell/CycleNext';
 
-type Section = 'main' | 'l1' | 'l2' | 'l3';
+type Section = 'main' | 'l1' | 'l2' | 'l3' | 'l4' | 'l5';
+
+const FINAL_TAX_RE = /bunga|deposito|giro|sewa tanah|sewa bangunan|dividen|final/i;
+
+function maskIdSimple(v: string): string {
+  const s = v.trim();
+  if (s.length <= 6) return s;
+  return `${s.slice(0, 4)}••••••${s.slice(-2)}`;
+}
 
 const STATUS_META: Record<ReturnStatus, { label: string; tone: Tone }> = {
   Draft: { label: 'Draf', tone: 'neutral' },
@@ -194,6 +202,8 @@ export function TaxReturnPage() {
                 { id: 'l1', label: country === 'ID' ? 'Lampiran I · rekonsiliasi' : 'Schedule · reconciliation' },
                 { id: 'l2', label: country === 'ID' ? 'Lampiran II · HPP & beban' : 'Schedule · expenses' },
                 { id: 'l3', label: country === 'ID' ? 'Lampiran III · kredit pajak' : 'Schedule · tax credits' },
+                { id: 'l4', label: country === 'ID' ? 'Lampiran IV · PPh final' : 'Schedule · final/exempt' },
+                { id: 'l5', label: country === 'ID' ? 'Lampiran V · pemegang saham' : 'Schedule · shareholders' },
               ]}
             />
             {section === 'main' && (
@@ -277,6 +287,110 @@ export function TaxReturnPage() {
                 </tbody>
               </Table>
             )}
+            {section === 'l4' && (() => {
+              const finalItems = calc.items.filter(
+                (i) =>
+                  (i.group === 'PENDAPATAN_LAIN' || i.group === 'PENDAPATAN') &&
+                  (FINAL_TAX_RE.test(`${i.accountName} ${i.correctionReason}`) || i.negativeCorrection > 0),
+              );
+              const totalFinal = finalItems.reduce((s, i) => s + (i.negativeCorrection || i.commercialAmount), 0);
+              return finalItems.length === 0 ? (
+                <div className="p-6 text-[13px] text-ink-3">
+                  Tidak ada penghasilan dikenai PPh final atau dikecualikan dari objek pajak pada rekonsiliasi entitas ini.
+                </div>
+              ) : (
+                <Table>
+                  <THead>
+                    <tr>
+                      <TH>Akun & uraian</TH>
+                      <TH align="right">Nilai komersial</TH>
+                      <TH align="right">Koreksi (−) / dikecualikan</TH>
+                      <TH>Dasar hukum</TH>
+                    </tr>
+                  </THead>
+                  <tbody>
+                    {finalItems.map((i) => (
+                      <TR key={i.id}>
+                        <TD>
+                          <span className="font-mono text-xs text-ink-3 mr-2">{i.accountCode}</span>
+                          <span className="text-ink">{i.accountName}</span>
+                          {i.correctionReason && <div className="text-xs text-ink-3 mt-0.5">{i.correctionReason}</div>}
+                        </TD>
+                        <TD align="right" className="num">{money(i.commercialAmount, country)}</TD>
+                        <TD align="right" className="num text-success-700 font-medium">
+                          {i.negativeCorrection ? money(i.negativeCorrection, country) : 'Belum dikoreksi'}
+                        </TD>
+                        <TD className="text-xs text-ink-3">{i.legalBasis || 'Pasal 4 ayat (2)/(3) UU PPh'}</TD>
+                      </TR>
+                    ))}
+                    <tr className="bg-subtle border-t border-line font-medium">
+                      <TD className="text-ink">Total objek final / dikecualikan</TD>
+                      <TD align="right" className="num text-ink">{money(finalItems.reduce((s, i) => s + i.commercialAmount, 0), country)}</TD>
+                      <TD align="right" className="num text-success-700">{money(totalFinal, country)}</TD>
+                      <TD />
+                    </tr>
+                  </tbody>
+                </Table>
+              );
+            })()}
+            {section === 'l5' && (() => {
+              const holders = [
+                ...entity.intermediateShareholders.map((c) => ({
+                  id: c.id,
+                  name: c.name,
+                  kind: 'Badan hukum',
+                  taxId: c.taxId || c.jurisdiction,
+                  pct: c.sharePercent,
+                  role: c.type,
+                })),
+                ...entity.individualShareholders.map((p) => ({
+                  id: p.id,
+                  name: p.fullName,
+                  kind: 'Orang pribadi',
+                  taxId: maskIdSimple(p.nationalIdOrPassport),
+                  pct: p.effectiveSharePercent,
+                  role: `${p.type.includes('UBO') ? 'UBO · ' : ''}${p.roleTitle}`,
+                })),
+              ];
+              const directTotal = entity.intermediateShareholders.reduce((s, c) => s + c.sharePercent, 0);
+              return (
+                <div>
+                  <Table>
+                    <THead>
+                      <tr>
+                        <TH>Pemegang saham / UBO</TH>
+                        <TH>Jenis</TH>
+                        <TH>Identitas / yurisdiksi</TH>
+                        <TH align="right">Kepemilikan</TH>
+                      </tr>
+                    </THead>
+                    <tbody>
+                      {holders.length === 0 ? (
+                        <TR>
+                          <TD colSpan={4} className="text-ink-3">Belum ada data pemegang saham tercatat.</TD>
+                        </TR>
+                      ) : (
+                        holders.map((h) => (
+                          <TR key={h.id}>
+                            <TD>
+                              <div className="text-ink font-medium">{h.name}</div>
+                              <div className="text-xs text-ink-3">{h.role}</div>
+                            </TD>
+                            <TD><Badge tone={h.kind === 'Badan hukum' ? 'brand' : 'neutral'}>{h.kind}</Badge></TD>
+                            <TD className="font-mono text-xs text-ink-3">{h.taxId}</TD>
+                            <TD align="right" className="num text-ink font-medium">{h.pct.toFixed(1)}%</TD>
+                          </TR>
+                        ))
+                      )}
+                    </tbody>
+                  </Table>
+                  <div className="px-5 py-2.5 border-t border-line bg-subtle text-xs text-ink-3 flex flex-wrap items-center justify-between gap-2">
+                    <span>Total kepemilikan badan tercatat: <strong className="text-ink num">{directTotal.toFixed(1)}%</strong> · nomor identitas orang pribadi disamarkan.</span>
+                    <Link href="/shareholders" className="text-brand-700 hover:underline font-medium">Kelola di Pemegang saham & UBO</Link>
+                  </div>
+                </div>
+              );
+            })()}
             <div className="px-5 py-3 border-t border-line text-xs text-ink-3 flex flex-wrap items-center justify-between gap-2">
               <span>Angka {locked ? 'dikunci saat persetujuan' : 'mengikuti rekonsiliasi fiskal secara langsung'}.</span>
               <Link href="/calculation" className="text-brand-700 hover:text-brand-900 font-medium">Buka rekonsiliasi</Link>
@@ -394,18 +508,36 @@ export function TaxReturnPage() {
           <Card>
             <CardHeader title="Lampiran SPT" description="Kelengkapan bagian pelaporan tahunan" />
             <CardBody className="space-y-2.5 text-[13px]">
-              {[
-                { label: country === 'ID' ? 'Lampiran I · Rekonsiliasi fiskal' : 'Schedule · Fiscal reconciliation', ready: true },
-                { label: country === 'ID' ? 'Lampiran II · HPP & beban usaha' : 'Schedule · Operating expenses', ready: true },
-                { label: country === 'ID' ? 'Lampiran III · Kredit pajak' : 'Schedule · Tax credits', ready: true },
-                { label: country === 'ID' ? 'Lampiran IV · Penghasilan final' : 'Schedule · Final-taxed items', ready: true },
-                {
-                  label: 'Ikhtisar Transfer Pricing (PMK 172/2023)',
-                  ready: entity.documents.some((d) => d.category === 'Transfer Pricing Local File' && d.status === 'Verified by Document AI') || entity.documents.some((d) => d.fileName.includes('tp')),
-                },
-              ].map((att) => (
+              {(
+                [
+                  { label: country === 'ID' ? 'Lampiran I · Rekonsiliasi fiskal' : 'Schedule · Fiscal reconciliation', ready: true, tab: 'l1' as Section },
+                  { label: country === 'ID' ? 'Lampiran II · HPP & beban usaha' : 'Schedule · Operating expenses', ready: true, tab: 'l2' as Section },
+                  { label: country === 'ID' ? 'Lampiran III · Kredit pajak' : 'Schedule · Tax credits', ready: true, tab: 'l3' as Section },
+                  { label: country === 'ID' ? 'Lampiran IV · Penghasilan final' : 'Schedule · Final-taxed items', ready: true, tab: 'l4' as Section },
+                  {
+                    label: country === 'ID' ? 'Lampiran V · Pemegang saham & pengurus' : 'Schedule · Shareholders & UBO',
+                    ready: entity.intermediateShareholders.length > 0 || entity.individualShareholders.length > 0,
+                    tab: 'l5' as Section,
+                  },
+                  {
+                    label: 'Ikhtisar Transfer Pricing (PMK 172/2023)',
+                    ready: entity.documents.some((d) => d.category === 'Transfer Pricing Local File' && d.status === 'Verified by Document AI') || entity.documents.some((d) => d.fileName.includes('tp')),
+                    tab: null,
+                  },
+                ]
+              ).map((att) => (
                 <div key={att.label} className="flex items-center justify-between gap-2 py-1 border-b border-line last:border-b-0">
-                  <span className="text-ink-2">{att.label}</span>
+                  {att.tab ? (
+                    <button
+                      type="button"
+                      onClick={() => setSection(att.tab!)}
+                      className={cn('text-left hover:text-brand-700 cursor-pointer transition-colors', section === att.tab ? 'text-brand-700 font-medium' : 'text-ink-2')}
+                    >
+                      {att.label}
+                    </button>
+                  ) : (
+                    <span className="text-ink-2">{att.label}</span>
+                  )}
                   <Badge tone={att.ready ? 'success' : 'warning'} dot>
                     {att.ready ? 'Siap' : 'Lampirkan'}
                   </Badge>

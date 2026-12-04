@@ -46,6 +46,11 @@ export const FIELD_LABEL: Record<DocField, string> = {
 const DOC_CHECKS: Record<string, ('taxid' | 'math' | 'evidence' | 'deductible' | 'uuid' | 'confidence')[]> = {
   TBTS: ['taxid', 'math', 'evidence', 'confidence'],
   MISSING_TRADER: ['taxid', 'math', 'evidence'],
+  DUPLICATE_INVOICE: ['taxid', 'math', 'evidence'],
+  INVALID_TAX_ID_FORMAT: ['taxid', 'confidence'],
+  FUTURE_DATED_INVOICE: ['evidence', 'confidence'],
+  ROUND_AMOUNT_RISK: ['evidence', 'deductible', 'confidence'],
+  SELF_INVOICING: ['taxid', 'evidence'],
   MYINVOIS_UUID: ['uuid', 'evidence'],
   NON_DEDUCTIBLE: ['evidence', 'deductible'],
   SPLIT_INVOICING: ['taxid'],
@@ -152,6 +157,22 @@ export function caseChecks(finding: RiskFinding, documents: WorkspaceDocument[])
     checks.push({ id: 'split', label: 'Invoice pada tanggal yang sama', status: 'fail', detail: `${related.length} invoice ${related[0].counterparty.value} pada ${related[0].date.value}, total ${money(total, finding.country)}` });
     const ids = new Set(related.map((d) => d.counterpartyTaxId.value));
     if (ids.size > 1) checks.push({ id: 'split-taxid', label: 'NPWP dalam satu kelompok', status: 'fail', detail: `${ids.size} NPWP berbeda: ${[...ids].join(', ')}` });
+  }
+  if (finding.rule === 'DUPLICATE_INVOICE' && related.length) {
+    const excess = related.slice(1).reduce((s, d) => s + d.totalAmount.value, 0);
+    checks.push({ id: 'duplicate', label: 'Duplikasi nomor faktur', status: 'fail', detail: `Nomor ${related[0].number.value} tercatat ${related.length} kali · potensi duplikasi ${money(excess, finding.country)}`, field: 'number' });
+  }
+  if (finding.rule === 'INVALID_TAX_ID_FORMAT' && related[0]) {
+    checks.push({ id: 'taxid-format', label: 'Format identitas pajak', status: 'fail', detail: `${related[0].counterpartyTaxId.value} tidak sesuai pola registrasi resmi ${finding.country}`, documentId: related[0].id, field: 'counterpartyTaxId' });
+  }
+  if (finding.rule === 'FUTURE_DATED_INVOICE' && related[0]) {
+    checks.push({ id: 'future-date', label: 'Pisah batas tanggal faktur', status: 'fail', detail: `Tanggal faktur ${related[0].date.value} melewati tanggal berjalan`, documentId: related[0].id, field: 'date' });
+  }
+  if (finding.rule === 'ROUND_AMOUNT_RISK' && related[0]) {
+    checks.push({ id: 'round-amount', label: 'Nominal bulat tanpa bukti', status: 'warn', detail: `DPP ${money(related[0].taxableBase.value, finding.country)} berbentuk kelipatan bulat besar tanpa kontrak/PO terlampir`, documentId: related[0].id, field: 'taxableBase' });
+  }
+  if (finding.rule === 'SELF_INVOICING' && related[0]) {
+    checks.push({ id: 'self-invoicing', label: 'Identitas pajak milik sendiri', status: 'fail', detail: `NPWP/Tax ID lawan transaksi (${related[0].counterpartyTaxId.value}) identik dengan NPWP entitas sendiri`, documentId: related[0].id, field: 'counterpartyTaxId' });
   }
   if (finding.rule === 'Z_SCORE') {
     const m = /Z-Score (-?\d+(?:\.\d+)?)/.exec(finding.explanation);
