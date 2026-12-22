@@ -9,7 +9,9 @@ import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import {
   initialsForName,
+  isViewOnlyMember,
   passwordStrength,
+  roleDefFor,
   validateSignUp,
   type TeamMember,
 } from '@/lib/account';
@@ -169,18 +171,22 @@ export function SignUpPage() {
     const cleanName = (name || 'Pemilik Ruang Kerja').trim();
     const invited = ws.account.invites.find((i) => i.email.toLowerCase() === cleanEmail && !i.expired);
 
+    const roleId = invited ? invited.roleId : 'group_cfo';
     const newMember: TeamMember = {
       id: `MEM-${Date.now().toString(36).toUpperCase()}`,
       name: cleanName,
       email: cleanEmail,
-      roleId: invited ? invited.roleId : 'group_cfo',
+      roleId,
       isOwner: !invited,
-      personaId: invited ? undefined : 'cfo_parent',
+      // The scope of the role, for an invited member too. Left empty, they got whichever persona the browser had open.
+      personaId: roleDefFor(roleId).personaId,
       avatarInitials: initialsForName(cleanName),
       avatarBg: 'bg-brand-700',
-      status: invited?.roleId === 'view_only' ? 'waiting' : 'active',
+      status: roleId === 'view_only' ? 'waiting' : 'active',
       lastActiveLabel: 'Sekarang',
     };
+    // An address that is already a member signs in as that member, not as a second copy.
+    const member = ws.account.members.find((m) => m.email.toLowerCase() === cleanEmail) ?? newMember;
 
     ws.updateAccount((prev) => ({
       ...prev,
@@ -201,12 +207,16 @@ export function SignUpPage() {
       'CREATE_WORKSPACE_ACCOUNT',
       groupName.trim() || 'Ruang kerja Nexora',
       `${cleanName} (${cleanEmail}) menyelesaikan penyiapan ruang kerja (${filingCountries.join(', ')}).`,
+      // Recorded under the person who signed up, not under whoever was signed in before.
+      { name: member.name, role: roleDefFor(member.roleId).label },
     );
 
-    if (invited && invited.roleId === 'view_only') {
+    // Sign in as this member. It used to switch to the seed Group CFO instead:
+    // her name on screen and on every audit entry, whatever role was invited.
+    ws.setActiveMemberId(member.id);
+    if (isViewOnlyMember(member)) {
       router.push('/waiting');
     } else {
-      ws.setPersonaId('cfo_parent');
       ui.toast(`Ruang kerja ${groupName.trim() || 'Nexora'} siap digunakan.`);
       router.push('/overview');
     }

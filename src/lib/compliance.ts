@@ -437,9 +437,9 @@ export function markCorrectionApplied(review: FindingReview, actor: Actor, detai
   return { ...review, correctionApplied: true, history: [...review.history, { at, by: actor.name, role: actor.role, action: 'correction_applied', note: detail }] };
 }
 
-export function reopen(review: FindingReview, actor: Actor, at = new Date().toISOString()): FindingReview {
+export function reopen(review: FindingReview, actor: Actor, at = new Date().toISOString(), note?: string): FindingReview {
   if (!actor.isParentExecutive) throw new Error('Hanya Group CEO/CFO yang dapat membuka kembali temuan.');
-  return { status: 'open', history: [...review.history, { at, by: actor.name, role: actor.role, action: 'reopened' }] };
+  return { status: 'open', history: [...review.history, { at, by: actor.name, role: actor.role, action: 'reopened', ...(note ? { note } : {}) }] };
 }
 
 // ---------------------------------------------------------------------------
@@ -481,9 +481,29 @@ type ReconItem = { accountCode: string; commercialAmount: number; positiveCorrec
 
 /** True when the reconciliation already carries this correction marker. */
 export function isCorrectionReflected(items: ReconItem[], correction: SuggestedCorrection, marker: string): boolean {
-  const item = items.find((i) => i.accountCode === correction.accountCode);
-  if (!item) return false;
-  return item.correctionReason.includes(marker);
+  return items.some((i) => i.accountCode === correction.accountCode && i.correctionReason.includes(marker));
+}
+
+/**
+ * The line to add when a correction lands on an account the reconciliation has
+ * no line for. The cost is already inside commercial profit (under another
+ * account), so the line carries no commercial amount of its own: only the
+ * add-back. Giving it one lowered commercial profit by exactly what the
+ * correction added back, and the "applied" correction changed no tax.
+ */
+export function newCorrectionLine(id: string, correction: SuggestedCorrection, marker: string, label: string) {
+  return {
+    id,
+    accountCode: correction.accountCode,
+    accountName: correction.accountName,
+    group: 'BEBAN_USAHA' as const,
+    commercialAmount: 0,
+    positiveCorrection: correction.amount,
+    negativeCorrection: 0,
+    fiscalAmount: -correction.amount,
+    correctionReason: `${label} ${marker}`,
+    legalBasis: correction.basis,
+  };
 }
 
 /** Apply a confirmed finding's correction to fiscal reconciliation lines (idempotent via marker). */
@@ -497,7 +517,84 @@ export function applyCorrectionToItems<T extends ReconItem>(items: T[], correcti
     const fiscalAmount = isRevenue
       ? item.commercialAmount + positiveCorrection - item.negativeCorrection
       : item.commercialAmount - positiveCorrection + item.negativeCorrection;
-    return { ...item, positiveCorrection, fiscalAmount, correctionReason: `${item.correctionReason} + ${label} ${marker}` };
+    const reason = item.correctionReason.trim();
+    return { ...item, positiveCorrection, fiscalAmount, correctionReason: reason ? `${reason} + ${label} ${marker}` : `${label} ${marker}` };
   });
   return { items: next, changed };
+}
+
+/**
+ * Take a finding's correction back out of the reconciliation: the reverse of
+ * applyCorrectionToItems and newCorrectionLine. A decision that is reopened, or
+ * a case that is ruled safe or disappears with its document, must not leave its
+ * add-back in taxable income.
+ *
+ * Only lines carrying the finding's marker change, so a correction the
+ * accountant keyed in by hand stays. A line that existed only for this
+ * correction is dropped.
+ */
+export function removeCorrectionFromItems<T extends ReconItem>(items: T[], correction: SuggestedCorrection, marker: string): { items: T[]; changed: boolean } {
+  let changed = false;
+  const next: T[] = [];
+  for (const item of items) {
+    if (!item.correctionReason.includes(marker)) {
+      next.push(item);
+      continue;
+    }
+    changed = true;
+    const positiveCorrection = Math.max(0, item.positiveCorrection - correction.amount);
+    if (item.commercialAmount === 0 && positiveCorrection === 0 && item.negativeCorrection === 0) continue;
+    const isRevenue = item.accountCode.startsWith('4') || item.accountCode.startsWith('7');
+    const fiscalAmount = isRevenue
+      ? item.commercialAmount + positiveCorrection - item.negativeCorrection
+      : item.commercialAmount - positiveCorrection + item.negativeCorrection;
+    // Applying appends " + <rule> <marker>"; drop that part and keep the rest of the reason.
+    const correctionReason = item.correctionReason
+      .split(' + ')
+      .filter((part) => !part.includes(marker))
+      .join(' + ');
+    next.push({ ...item, positiveCorrection, fiscalAmount, correctionReason });
+  }
+  return { items: next, changed };
+}
+
+/**
+ * Cases whose correction a document change takes away: the case no longer
+ * exists, or it would now correct a different amount or account. Cases are
+ * derived from documents, and a case over several documents changes its id
+ * when one joins or leaves, so any change to the document set can do this.
+ */
+export function correctionsLost(before: RiskFinding[], after: RiskFinding[]): RiskFinding[] {
+  const now = new Map(after.map((f) => [f.id, f.correction]));
+  return before.filter((f) => {
+    if (!f.correction) return false;
+    const c = now.get(f.id);
+    return !c || c.amount !== f.correction.amount || c.accountCode !== f.correction.accountCode;
+  });
+}
+
+/** Reverse the corrections of several findings at once (a deleted or edited document can carry more than one case). */
+export function removeFindingCorrections<T extends ReconItem>(items: T[], findings: Pick<RiskFinding, 'id' | 'correction'>[]): { items: T[]; removed: string[] } {
+  let next = items;
+  const removed: string[] = [];
+  for (const f of findings) {
+    if (!f.correction) continue;
+    const res = removeCorrectionFromItems(next, f.correction, `[${f.id}]`);
+    if (!res.changed) continue;
+    next = res.items;
+    removed.push(f.id);
+  }
+  return { items: next, removed };
+}
+
+/**
+ * A confirmed case's correction still has work left: it is not in the
+ * reconciliation, or it is there but nobody signed it off. The review flag
+ * alone is not proof. The reconciliation can be edited, re-imported or reset
+ * after the flag was set, and a return approved on the flag would understate
+ * taxable income.
+ */
+export function isCorrectionPending(finding: Pick<RiskFinding, 'id' | 'correction'>, review: FindingReview, items: ReconItem[]): boolean {
+  if (review.status !== 'confirmed' || !finding.correction) return false;
+  return !review.correctionApplied || !isCorrectionReflected(items, finding.correction, `[${finding.id}]`);
 }

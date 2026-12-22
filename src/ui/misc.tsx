@@ -4,14 +4,14 @@ import { cn } from './cn';
 export function Avatar({ initials, className, size = 'md' }: { initials: string; className?: string; size?: 'sm' | 'md' | 'lg' }) {
   const s = { sm: 'size-6 text-[10px]', md: 'size-8 text-xs', lg: 'size-10 text-sm' }[size];
   return (
-    <span className={cn('inline-flex items-center justify-center rounded-full font-semibold text-white shrink-0', s, className ?? 'bg-ink')}>
+    <span className={cn('inline-flex items-center justify-center rounded-full font-semibold text-cream shrink-0 ring-1 ring-brand-800/15', s, className ?? 'bg-brand-700')}>
       {initials}
     </span>
   );
 }
 
 export function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="inline-flex items-center h-5 px-1.5 rounded-sm border border-line bg-surface text-[11px] font-sans text-ink-3">{children}</kbd>;
+  return <kbd className="inline-flex items-center h-5 px-1.5 rounded border border-line border-b-2 bg-subtle text-[11px] font-sans font-medium text-ink-3">{children}</kbd>;
 }
 
 export function Divider({ className }: { className?: string }) {

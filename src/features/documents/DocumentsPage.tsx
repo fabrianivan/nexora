@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Building2, CheckCircle2, Download, FileSpreadsheet, Inbox, Pencil, Search, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import type { TaxDocument } from '@/lib/domain';
 import { hasAiFields, lowestConfidence } from '@/lib/cases';
-import type { WorkspaceDocument } from '@/lib/compliance';
+import { isCorrectionReflected, type WorkspaceDocument } from '@/lib/compliance';
 import { downloadFile, toCsv } from '@/lib/download';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
@@ -97,15 +97,19 @@ function DocumentSheet({ item, onClose }: { item: WorkspaceDocument | null; onCl
     return Object.fromEntries(Object.entries(invs).filter(([k]) => !stale.has(k)));
   };
 
+  // Shown in the delete confirmation: every case of this document carries the
+  // document's id, so all of them, and their corrections, go with it.
+  const correctionsInBooks = findings.filter((f) => f.correction && isCorrectionReflected(ws.calculationFor(f.entityId).items, f.correction, `[${f.id}]`));
+
   const save = (verify = false) => {
     const next: WorkspaceDocument = { ...draft, status: verify ? 'verified' : draft.status === 'extracting' ? 'extracted' : draft.status };
-    ws.updateCompliance((s) => ({
-      ...s,
-      documents: s.documents.map((x) => (x.doc.id === next.doc.id ? next : x)),
-      investigations: verify ? s.investigations : stripInvestigations(s.investigations),
-    }));
-    ws.logAudit(verify ? 'VERIFY_DOCUMENT' : 'EDIT_DOCUMENT', `${d.number.value} · ${d.counterparty.value}`, verify ? 'Dokumen diverifikasi manual; masuk analisis risiko.' : 'Field dokumen dikoreksi manual (override AI).');
-    ui.toast(verify ? 'Dokumen diverifikasi.' : 'Perubahan disimpan. Mesin risiko menghitung ulang.');
+    const reversed = ws.changeDocuments(
+      (docs) => docs.map((x) => (x.doc.id === next.doc.id ? next : x)),
+      (s) => ({ ...s, investigations: verify ? s.investigations : stripInvestigations(s.investigations) }),
+    );
+    const reversedNote = reversed ? ` ${reversed} koreksi fiskal yang tidak lagi sesuai dikeluarkan dari rekonsiliasi.` : '';
+    ws.logAudit(verify ? 'VERIFY_DOCUMENT' : 'EDIT_DOCUMENT', `${d.number.value} · ${d.counterparty.value}`, `${verify ? 'Dokumen diverifikasi manual; masuk analisis risiko.' : 'Field dokumen dikoreksi manual (override AI).'}${reversedNote}`);
+    ui.toast(`${verify ? 'Dokumen diverifikasi.' : 'Perubahan disimpan. Mesin risiko menghitung ulang.'}${reversedNote}`);
     setEditing(false);
     if (verify) onClose();
   };
@@ -279,15 +283,14 @@ function DocumentSheet({ item, onClose }: { item: WorkspaceDocument | null; onCl
         danger
         confirmLabel="Hapus dokumen"
         title="Hapus dokumen ini?"
-        description="Kasus yang hanya bersumber dari dokumen ini ikut hilang dari analisis."
+        description={`Kasus yang hanya bersumber dari dokumen ini ikut hilang dari analisis.${correctionsInBooks.length ? ` ${correctionsInBooks.length} koreksi fiskal dari kasus tersebut ikut dikeluarkan dari rekonsiliasi.` : ''}`}
         onConfirm={() => {
-          ws.updateCompliance((s) => ({
-            ...s,
-            documents: s.documents.filter((x) => x.doc.id !== item.doc.id),
-            investigations: stripInvestigations(s.investigations),
-          }));
-          ws.logAudit('DELETE_DOCUMENT', `${d.number.value} · ${d.counterparty.value}`, 'Dokumen dihapus dari inbox.');
-          ui.toast('Dokumen dihapus.');
+          const reversed = ws.changeDocuments(
+            (docs) => docs.filter((x) => x.doc.id !== item.doc.id),
+            (s) => ({ ...s, investigations: stripInvestigations(s.investigations) }),
+          );
+          ws.logAudit('DELETE_DOCUMENT', `${d.number.value} · ${d.counterparty.value}`, `Dokumen dihapus dari inbox.${reversed ? ` ${reversed} koreksi fiskal dari kasusnya dikeluarkan dari rekonsiliasi.` : ''}`);
+          ui.toast(reversed ? `Dokumen dihapus. ${reversed} koreksi fiskal dikeluarkan dari rekonsiliasi.` : 'Dokumen dihapus.');
           onClose();
         }}
       />
@@ -380,12 +383,10 @@ export function DocumentsPage() {
       return;
     }
     const idSet = new Set(toVerify.map((r) => r.doc.id));
-    ws.updateCompliance((s) => ({
-      ...s,
-      documents: s.documents.map((d) => (idSet.has(d.doc.id) ? { ...d, status: 'verified' } : d)),
-    }));
-    ws.logAudit('BULK_VERIFY_DOCUMENTS', `${toVerify.length} dokumen`, 'Verifikasi massal dokumen transaksi dari inbox.');
-    ui.toast(`${toVerify.length} dokumen diverifikasi.`);
+    const reversed = ws.changeDocuments((docs) => docs.map((d) => (idSet.has(d.doc.id) ? { ...d, status: 'verified' } : d)));
+    const reversedNote = reversed ? ` ${reversed} koreksi fiskal dari kasus yang berubah dikeluarkan dari rekonsiliasi.` : '';
+    ws.logAudit('BULK_VERIFY_DOCUMENTS', `${toVerify.length} dokumen`, `Verifikasi massal dokumen transaksi dari inbox.${reversedNote}`);
+    ui.toast(`${toVerify.length} dokumen diverifikasi.${reversedNote}`);
     setSelectedIds(new Set());
   };
 

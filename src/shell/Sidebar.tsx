@@ -9,15 +9,30 @@ import { useCycleStatus } from './cycle';
 import { EntitySwitcher } from './EntitySwitcher';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { Meter, StatusDot, cn, useMounted } from '@/ui';
+import { NexoraAppIcon, NexoraWordmark, StatusDot, cn, useMounted, type BrandVariant } from '@/ui';
 
-export function Logo({ className, compact }: { className?: string; compact?: boolean }) {
-  return (
-    <span className={cn('inline-flex items-baseline gap-1.5', className)}>
-      <span className={cn('font-serif text-[24px] leading-none tracking-[-0.02em] text-ink', compact && 'text-[21px]')}>
-        Nexora<span className="text-brand-600">.</span>
+export function Logo({
+  className,
+  compact,
+  variant = 'color',
+}: {
+  className?: string;
+  compact?: boolean;
+  variant?: BrandVariant;
+}) {
+  if (compact) {
+    return (
+      <span className={cn('inline-flex items-center gap-2', className)}>
+        <NexoraAppIcon className="size-7 rounded-[7px]" />
+        <NexoraWordmark variant={variant} className="hidden sm:block h-[22px]" />
+        <span className="sr-only">Nexora</span>
       </span>
-      {!compact && <span className="eyebrow !text-[9.5px] !tracking-[0.14em] translate-y-[-2px]">Tax</span>}
+    );
+  }
+  return (
+    <span className={cn('inline-flex items-center', className)}>
+      <NexoraWordmark variant={variant} className="h-[26px]" />
+      <span className="sr-only">Nexora</span>
     </span>
   );
 }
@@ -38,22 +53,29 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const mounted = useMounted();
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="h-16 px-5 flex items-center shrink-0">
-        <Link href="/overview" onClick={onNavigate} className="rounded-md">
-          <Logo />
+    <div className="surface-forest flex h-full flex-col text-nav-ink">
+      <div className="h-16 px-5 flex items-center justify-between shrink-0">
+        <Link href="/overview" onClick={onNavigate} className="rounded-md focus-visible:outline-accent-400">
+          <Logo variant="inverted" />
         </Link>
+        <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-400 ring-1 ring-inset ring-white/[0.08]">
+          Tax
+        </span>
       </div>
 
-      <div className="px-3 pb-3">
+      <div className="px-3 pb-3.5">
         <EntitySwitcher />
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4 space-y-6" aria-label="Navigasi utama">
         {NAV.map((group, gi) => (
           <div key={gi}>
-            {group.label && <div className="eyebrow px-2 pb-2 !text-[10.5px] text-ink-4">{group.label}</div>}
-            <ul className="space-y-px">
+            {group.label && (
+              <div className="px-2.5 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-nav-ink-3">
+                {group.label}
+              </div>
+            )}
+            <ul className="space-y-0.5">
               {group.items.map((item) => {
                 const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
                 const st = status[item.href];
@@ -66,28 +88,44 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                       aria-current={active ? 'page' : undefined}
                       title={st?.hint ?? item.description}
                       className={cn(
-                        'group relative flex items-center gap-2.5 h-8 px-2 rounded-md text-[13.5px] transition-colors',
-                        active ? 'bg-surface text-ink font-medium shadow-[inset_2px_0_0_var(--color-ink)]' : 'text-ink-2 hover:text-ink hover:bg-muted/60',
+                        'group relative flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-[13.5px] transition-colors',
+                        active
+                          ? 'bg-white/[0.11] text-cream font-medium shadow-[inset_0_0_0_1px_rgb(251_243_228/0.10)]'
+                          : 'text-nav-ink-2 hover:text-cream hover:bg-white/[0.05]',
                       )}
                     >
+                      {active && (
+                        <span
+                          aria-hidden
+                          className="absolute -left-3 top-2 bottom-2 w-[3px] rounded-r-full bg-accent-400 shadow-[0_0_10px_1px_rgb(245_165_36/0.55)]"
+                        />
+                      )}
                       {item.step ? (
                         <span
                           className={cn(
-                            'w-5 shrink-0 text-center font-serif text-[14px] leading-none num',
-                            st?.done ? 'text-success-600' : active ? 'text-ink' : 'text-ink-4',
+                            'size-5 shrink-0 rounded-full text-[11px] font-semibold flex items-center justify-center num transition-colors',
+                            st?.done
+                              ? 'bg-[#2f855a]/25 text-[#86efac] ring-1 ring-[#86efac]/30'
+                              : active
+                                ? 'bg-accent-400 text-brand-900'
+                                : 'ring-1 ring-white/20 text-nav-ink-3 group-hover:text-cream group-hover:ring-white/35',
                           )}
                         >
-                          {st?.done ? <Check className="size-3.5 inline" strokeWidth={2.5} aria-label="Selesai" /> : item.step}
+                          {st?.done ? <Check className="size-3" strokeWidth={2.75} aria-label="Selesai" /> : item.step}
                         </span>
                       ) : (
-                        <Icon className={cn('size-4 w-5 shrink-0', active ? 'text-ink' : 'text-ink-4 group-hover:text-ink-3')} />
+                        <Icon className={cn('size-4 w-5 shrink-0', active ? 'text-accent-400' : 'text-nav-ink-3 group-hover:text-nav-ink-2')} />
                       )}
                       <span className="flex-1 truncate">{item.label}</span>
                       {st?.count ? (
                         <span
                           className={cn(
-                            'text-[12px] font-medium num',
-                            st.tone === 'danger' ? 'text-danger-600' : st.tone === 'warning' ? 'text-warning-700' : 'text-ink-4',
+                            'min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center num',
+                            st.tone === 'danger'
+                              ? 'bg-[#c84532]/30 text-[#fecaca] ring-1 ring-[#f87171]/30'
+                              : st.tone === 'warning'
+                                ? 'bg-accent-400/20 text-accent-400 ring-1 ring-accent-400/30'
+                                : 'bg-white/[0.08] text-nav-ink-2',
                           )}
                         >
                           {st.count}
@@ -102,7 +140,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
 
-      <div className="px-3 pb-2">
+      <div className="px-3 pb-2.5">
         {(() => {
           const doneCount = CYCLE.filter((c) => status[c.href]?.done).length;
           const current = CYCLE.find((c) => !status[c.href]?.done) ?? CYCLE[CYCLE.length - 1];
@@ -111,39 +149,56 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             <Link
               href={current.href}
               onClick={onNavigate}
-              className="block rounded-md border border-line bg-surface/80 px-3 py-2.5 hover:border-line-strong transition-colors"
+              className="block rounded-xl border border-white/[0.10] bg-white/[0.06] px-3.5 py-3 hover:bg-white/[0.10] transition-colors"
             >
-              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-3">
-                <span>Siklus TB 2026</span>
-                <span className="num">{doneCount}/{CYCLE.length}</span>
+              <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.11em]">
+                <span className="text-nav-ink-3">Siklus TB 2026</span>
+                <span className="text-accent-400 num">
+                  {doneCount}/{CYCLE.length}
+                </span>
               </div>
-              <div className="mt-1 text-[12px] font-medium text-ink truncate">
+              <div className="mt-1 text-[12.5px] font-medium text-cream truncate">
                 {doneCount === CYCLE.length ? 'Semua langkah selesai' : `Langkah ${current.step} dari ${CYCLE.length} · ${current.label}`}
               </div>
-              <Meter value={pct} tone={doneCount === CYCLE.length ? 'success' : 'brand'} className="mt-2" label="Progres siklus kepatuhan" />
+              <div
+                className="mt-2.5 h-1.5 w-full rounded-full bg-white/[0.12] overflow-hidden"
+                role="meter"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Progres siklus kepatuhan"
+              >
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-[width] duration-500',
+                    doneCount === CYCLE.length ? 'bg-[#6ee7b7]' : 'bg-gradient-to-r from-accent-400 to-[#f9cf78]',
+                  )}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
             </Link>
           );
         })()}
       </div>
 
-      <div className="px-3 py-3 border-t border-line">
+      <div className="px-3 py-3 border-t border-nav-line">
         <div className="px-2 flex items-center gap-2.5">
-          <Database className="size-3.5 text-ink-4 shrink-0" />
-          <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px] text-ink-3">
+          <Database className="size-3.5 text-nav-ink-3 shrink-0" />
+          <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px] text-nav-ink-2">
             <StatusDot tone={ws.hydrated ? 'success' : 'warning'} />
-            <span className="uppercase font-semibold tracking-wider">{ws.dbEngine}</span>
-            <span className="text-ink-4">·</span>
-            <span className="truncate">{mounted ? timeAgo(ws.lastSyncedAt) : '…'}</span>
+            <span className="uppercase font-semibold tracking-wider text-cream">{ws.dbEngine}</span>
+            <span className="text-nav-ink-3">·</span>
+            <span className="truncate text-nav-ink-3">{mounted ? timeAgo(ws.lastSyncedAt) : '…'}</span>
           </div>
           <button
             type="button"
             title="Muat ulang data contoh"
             aria-label="Muat ulang data contoh"
-            onClick={async () => {
-              const ok = await ws.resetSampleData();
-              ui.toast(ok ? 'Data contoh dimuat ulang ke kondisi awal.' : 'Gagal mereset database.', ok ? 'success' : 'danger');
+            onClick={() => {
+              ui.setMobileNavOpen(false);
+              ui.setResetOpen(true);
             }}
-            className="size-7 inline-flex items-center justify-center rounded-md text-ink-4 hover:bg-muted hover:text-ink cursor-pointer"
+            className="size-7 inline-flex items-center justify-center rounded-md text-nav-ink-3 hover:bg-white/[0.08] hover:text-cream cursor-pointer"
           >
             <RotateCcw className="size-3.5" />
           </button>
@@ -155,7 +210,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
 export function Sidebar() {
   return (
-    <aside className="hidden lg:block fixed inset-y-0 left-0 z-30 w-[var(--sidebar-w)] bg-canvas border-r border-line">
+    <aside className="hidden lg:block fixed inset-y-0 left-0 z-30 w-[var(--sidebar-w)] bg-nav border-r border-nav-line">
       <SidebarContent />
     </aside>
   );

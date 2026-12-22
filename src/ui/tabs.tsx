@@ -35,17 +35,17 @@ export function Tabs<T extends string>({
             onClick={() => onChange(t.id)}
             className={cn(
               'relative inline-flex items-center gap-2 h-10 px-0.5 text-sm whitespace-nowrap transition-colors cursor-pointer [&_svg]:size-4',
-              active ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink',
+              active ? 'text-brand-700 font-semibold' : 'text-ink-3 hover:text-ink',
             )}
           >
             {t.icon}
             {t.label}
             {t.count !== undefined && (
-              <span className={cn('min-w-4 text-[12px] font-medium inline-flex items-center justify-center num', active ? 'text-ink' : 'text-ink-4')}>
+              <span className={cn('min-w-5 h-5 px-1.5 rounded-full text-[11px] font-medium inline-flex items-center justify-center num', active ? 'bg-brand-700 text-cream' : 'bg-muted text-ink-3')}>
                 {t.count}
               </span>
             )}
-            {active && <span className="absolute inset-x-0 -bottom-px h-[2px] bg-ink" />}
+            {active && <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-brand-700" />}
           </button>
         );
       })}
@@ -68,7 +68,11 @@ export function Segmented<T extends string>({
   size?: 'sm' | 'md';
 }) {
   return (
-    <div role="radiogroup" className={cn('inline-flex items-center p-0.5 rounded-md bg-muted/80', className)}>
+    <div
+      role="radiogroup"
+      // Five filters do not fit a phone: scroll inside the control, never the page.
+      className={cn('inline-flex max-w-full items-center p-0.5 rounded-lg bg-muted/85 border border-line/70 overflow-x-auto scrollbar-none', className)}
+    >
       {items.map((t) => {
         const active = t.id === value;
         return (
@@ -79,9 +83,9 @@ export function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(t.id)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-[5px] whitespace-nowrap transition cursor-pointer [&_svg]:size-3.5',
+              'inline-flex shrink-0 items-center gap-1.5 rounded-md whitespace-nowrap transition cursor-pointer [&_svg]:size-3.5',
               size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-[13px]',
-              active ? 'bg-surface text-ink font-medium shadow-sm' : 'text-ink-3 hover:text-ink',
+              active ? 'bg-surface text-brand-700 font-medium shadow-xs ring-1 ring-line/60' : 'text-ink-3 hover:text-ink',
             )}
           >
             {t.icon}

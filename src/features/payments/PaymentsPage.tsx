@@ -6,7 +6,7 @@ import type { CountryCode } from '@/data/multiCountryTaxData';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { downloadFile, toCsv } from '@/lib/download';
-import { daysUntil, dateShort, money, moneyCompact, relativeDays } from '@/lib/format';
+import { daysUntil, dateShort, money, moneyCompact, relativeDays, todayIso } from '@/lib/format';
 import { toIdr, FX_NOTE } from '@/lib/fx';
 import { paymentStatus } from '@/lib/schedule';
 import type { PaymentLiability } from '@/state/types';
@@ -64,13 +64,15 @@ function PayDialog({ p, onClose }: { p: PaymentLiability | null; onClose: () => 
   const ws = useWorkspace();
   const ui = useUi();
   const [ntpn, setNtpn] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayIso());
   React.useEffect(() => {
     setNtpn('');
-    setDate(new Date().toISOString().slice(0, 10));
+    setDate(todayIso());
   }, [p]);
   if (!p) return null;
-  const entity = ws.entityById(p.entityId)!;
+  // A liability can outlive its entity (deleted subsidiary); opening it must not crash the page.
+  const entity = ws.entityById(p.entityId);
+  if (!entity) return null;
   const country = entity.countryCode;
   const paid = p.status === 'Dibayar';
   const validNtpn = country === 'ID' ? /^[A-Z0-9]{16}$/i.test(ntpn.trim()) : ntpn.trim().length >= 6;
@@ -203,7 +205,7 @@ function PayDialog({ p, onClose }: { p: PaymentLiability | null; onClose: () => 
 function AddLiabilityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ws = useWorkspace();
   const ui = useUi();
-  const [f, setF] = useState({ entityId: ws.activeEntityId, taxType: '', kapKjs: '', period: '', amount: '', dueDate: new Date().toISOString().slice(0, 10) });
+  const [f, setF] = useState({ entityId: ws.activeEntityId, taxType: '', kapKjs: '', period: '', amount: '', dueDate: todayIso() });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
   const valid = f.taxType.trim().length > 2 && Number(f.amount) > 0;
   return (
@@ -313,7 +315,7 @@ export function PaymentsPage() {
         if (!idSet.has(p.id)) return p;
         seq += 1;
         const c = country(p.entityId);
-        const code = c === 'ID' ? `0${(Date.now() + seq).toString().slice(-14)}` : `${c}-${(Date.now() + seq).toString(36).toUpperCase()}`;
+        const code = c === 'ID' ? (Date.now() + seq).toString().padStart(15, '0') : `${c}-${(Date.now() + seq).toString(36).toUpperCase()}`;
         return { ...p, billingCode: code };
       }),
     );
@@ -338,7 +340,7 @@ export function PaymentsPage() {
         p.paidAt ?? '',
       ]),
     ];
-    downloadFile(`nexora-pembayaran-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(csvRows as (string | number)[][]), 'text/csv');
+    downloadFile(`nexora-pembayaran-${todayIso()}.csv`, toCsv(csvRows as (string | number)[][]), 'text/csv');
     ws.logAudit('EXPORT_PAYMENTS_CSV', `${list.length} kewajiban`, 'Buku besar pembayaran pajak diekspor ke CSV.');
     ui.toast(`${list.length} kewajiban diekspor ke CSV.`);
   };

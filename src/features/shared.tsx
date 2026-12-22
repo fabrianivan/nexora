@@ -8,9 +8,9 @@ import { useWorkspace } from '@/state/workspace';
 import { Badge, Segmented, type Tone } from '@/ui';
 
 export const SEVERITY_META: Record<Severity, { label: string; tone: Tone; icon: React.ReactNode; color: string }> = {
-  critical: { label: 'Kritis', tone: 'danger', icon: <AlertOctagon />, color: '#d03b3b' },
-  high: { label: 'Tinggi', tone: 'warning', icon: <AlertTriangle />, color: '#ec835a' },
-  medium: { label: 'Sedang', tone: 'neutral', icon: <Info />, color: '#fab219' },
+  critical: { label: 'Kritis', tone: 'danger', icon: <AlertOctagon />, color: '#b83726' },
+  high: { label: 'Tinggi', tone: 'warning', icon: <AlertTriangle />, color: '#c8620a' },
+  medium: { label: 'Sedang', tone: 'neutral', icon: <Info />, color: '#d98218' },
 };
 
 export function SeverityBadge({ severity }: { severity: Severity }) {

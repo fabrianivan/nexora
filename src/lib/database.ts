@@ -94,6 +94,9 @@ function parseJsonRow<T = DbGenericRecord>(raw: unknown): T {
 }
 
 export async function initDatabase(forceReset = false): Promise<void> {
+  // Every query helper calls this first. Without the early return each one
+  // re-sent all eight CREATE TABLE statements (eight round-trips on MySQL).
+  if (globalThis.nexoraDbInitialized && !forceReset) return;
   const engine = getDatabaseEngine();
 
   if (engine === 'sqlite') {
@@ -325,7 +328,6 @@ export async function getDatabaseStatus(): Promise<{
     return {
       connected: true,
       engine: 'sqlite',
-      storagePath: getSqlitePath(),
       tables,
     };
   }
@@ -677,6 +679,7 @@ export async function dbGetAuditLogs<T = DbGenericRecord>(): Promise<T[]> {
   return Array.from(memoryStore.audit_logs.values()) as T[];
 }
 
+/** Append-only: an entry that already exists is never rewritten. */
 export async function dbAddAuditLog(log: { id: string; timestamp: string; actor: string; action: string; [key: string]: unknown }): Promise<void> {
   await initDatabase();
   const engine = getDatabaseEngine();
@@ -688,18 +691,17 @@ export async function dbAddAuditLog(log: { id: string; timestamp: string; actor:
     db.prepare(`
       INSERT INTO nexora_audit_logs (id, timestamp, actor, action, data)
       VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET data = excluded.data
+      ON CONFLICT(id) DO NOTHING
     `).run(log.id, log.timestamp, log.actor, log.action, jsonStr);
   } else if (engine === 'mysql') {
     const pool = getMysqlPool();
     await pool.execute(
-      `INSERT INTO nexora_audit_logs (id, timestamp, actor, action, data)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE data = VALUES(data)`,
+      `INSERT IGNORE INTO nexora_audit_logs (id, timestamp, actor, action, data)
+       VALUES (?, ?, ?, ?, ?)`,
       [log.id, log.timestamp, log.actor, log.action, jsonStr],
     );
   } else {
-    memoryStore.audit_logs.set(log.id, log);
+    if (!memoryStore.audit_logs.has(log.id)) memoryStore.audit_logs.set(log.id, log);
   }
 }
 

@@ -30,6 +30,10 @@ interface UiState {
 
   mobileNavOpen: boolean;
   setMobileNavOpen: (v: boolean) => void;
+
+  /** Confirmation for reloading the sample data, which wipes the workspace. */
+  resetOpen: boolean;
+  setResetOpen: (v: boolean) => void;
 }
 
 export interface PendingPrompt {
@@ -44,6 +48,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const seq = useRef(0);
 
@@ -82,8 +87,10 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       consumePendingPrompt,
       mobileNavOpen,
       setMobileNavOpen,
+      resetOpen,
+      setResetOpen,
     }),
-    [toasts, toast, dismissToast, paletteOpen, copilotOpen, askCopilot, pendingPrompt, consumePendingPrompt, mobileNavOpen],
+    [toasts, toast, dismissToast, paletteOpen, copilotOpen, askCopilot, pendingPrompt, consumePendingPrompt, mobileNavOpen, resetOpen],
   );
 
   return <UiContext.Provider value={value}>{children}</UiContext.Provider>;

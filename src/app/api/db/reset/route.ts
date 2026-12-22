@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
-import { initDatabase } from '@/lib/database';
+import { initDatabase, dbGetAllUnifiedData } from '@/lib/database';
 import { ensureDatabaseSeeded } from '@/lib/seedDatabase';
-import { dbGetAllUnifiedData } from '@/lib/database';
+import { crossSiteResponse, failure, isCrossSiteRequest } from '@/lib/server/guard';
 
 export const runtime = 'nodejs';
 
-export async function POST() {
+export async function POST(request: Request) {
+  if (isCrossSiteRequest(request)) return crossSiteResponse();
   try {
     await initDatabase(true);
     await ensureDatabaseSeeded();
@@ -16,12 +17,6 @@ export async function POST() {
       data,
     });
   } catch (err: unknown) {
-    return NextResponse.json(
-      {
-        error: 'Database reset failed',
-        details: err instanceof Error ? err.message : String(err),
-      },
-      { status: 500 }
-    );
+    return failure('Database reset failed', err);
   }
 }

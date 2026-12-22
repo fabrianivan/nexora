@@ -54,17 +54,26 @@ export function NextStep({
   tone?: 'neutral' | 'attention' | 'done';
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-line py-2.5 text-[13px]">
-      <span
-        className={cn(
-          'eyebrow !text-[10.5px]',
-          tone === 'attention' ? '!text-danger-600' : tone === 'done' ? '!text-success-600' : '',
-        )}
-      >
-        {tone === 'done' ? 'Selesai' : 'Berikutnya'}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface/85 px-4 py-2.5 shadow-xs text-[13px]">
+      <span className="inline-flex items-center gap-1.5">
+        <span
+          aria-hidden
+          className={cn(
+            'size-1.5 rounded-full shrink-0',
+            tone === 'attention' ? 'bg-accent-600' : tone === 'done' ? 'bg-success-500' : 'bg-brand-600',
+          )}
+        />
+        <span
+          className={cn(
+            'eyebrow !text-[10.5px]',
+            tone === 'attention' ? '!text-accent-700' : tone === 'done' ? '!text-success-600' : '!text-brand-700',
+          )}
+        >
+          {tone === 'done' ? 'Selesai' : 'Berikutnya'}
+        </span>
       </span>
       <span className="text-ink min-w-0">
-        <span className={cn(tone === 'attention' && 'mark')}>{label}</span>
+        <span className={cn(tone === 'attention' && 'mark font-medium')}>{label}</span>
         {detail && <span className="text-ink-3"> · {detail}</span>}
       </span>
       {action && <span className="ml-auto">{action}</span>}

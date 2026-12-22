@@ -233,8 +233,8 @@ export function Copilot() {
       onClose={() => ui.setCopilotOpen(false)}
       width="max-w-[460px]"
       title={
-        <span className="inline-flex items-center gap-2">
-          <span className="size-6 rounded-md bg-brand-700 text-white flex items-center justify-center">
+        <span className="inline-flex items-center gap-2.5">
+          <span className="size-7 rounded-lg bg-brand-700 text-accent-400 flex items-center justify-center shadow-xs">
             <Sparkles className="size-3.5" />
           </span>
           Tax Copilot
@@ -280,7 +280,7 @@ export function Copilot() {
               type="submit"
               disabled={!input.trim() || loading}
               aria-label="Kirim"
-              className="size-8 rounded-md bg-brand-700 text-white flex items-center justify-center disabled:bg-line-strong cursor-pointer disabled:cursor-not-allowed"
+              className="size-8 rounded-lg bg-brand-700 text-cream hover:bg-brand-800 flex items-center justify-center disabled:bg-line-strong cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               <ArrowUp className="size-4" />
             </button>
@@ -310,7 +310,7 @@ export function Copilot() {
         {messages.map((m, i) =>
           m.role === 'user' ? (
             <div key={i} className="flex flex-col items-end gap-1">
-              <div className="max-w-[85%] rounded-lg rounded-br-sm bg-muted text-ink px-3.5 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap">{m.text}</div>
+              <div className="max-w-[85%] rounded-xl rounded-br-sm bg-cream border border-line text-ink px-3.5 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap">{m.text}</div>
               {m.scope && <div className="text-[11px] text-ink-4">{m.scope}</div>}
             </div>
           ) : m.answer?.refused ? (

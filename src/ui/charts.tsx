@@ -9,8 +9,8 @@
 import React, { useMemo, useState } from 'react';
 import { cn } from './cn';
 
-export const SERIES = ['#2a62a8', '#d2613b', '#7a5ba8', '#16927f'] as const; // categorical slots 1-4 (validated on #fffefb: CVD ≥ 11, contrast ≥ 3:1)
-export const STATUS = { good: '#0ca30c', warning: '#fab219', serious: '#ec835a', critical: '#d03b3b' } as const;
+export const SERIES = ['#173F33', '#C8620A', '#7C5CBF', '#2E7D6B'] as const; // Nexora Forest, Burnished Leaf Amber, Muted Plum, Botanical Emerald (CVD-distinct, ≥3:1 contrast on #ffffff)
+export const STATUS = { good: '#236b47', warning: '#d98218', serious: '#c8620a', critical: '#b83726' } as const;
 
 function niceMax(v: number) {
   if (v <= 0) return 1;
@@ -50,7 +50,7 @@ export function ColumnChart({
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const width = 640;
-  const pad = { top: 12, right: 8, bottom: 26, left: 52 };
+  const pad = { top: 12, right: 8, bottom: 26, left: 68 };
   const innerW = width - pad.left - pad.right;
   const innerH = height - pad.top - pad.bottom;
   const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values)));

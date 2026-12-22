@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { RiskFinding, WorkspaceDocument } from '@/lib/compliance';
 import { investigate } from '@/lib/ai/investigator';
-import { rateLimit } from '@/lib/server/rateLimit';
+import { crossSiteResponse, failure, isCrossSiteRequest } from '@/lib/server/guard';
+import { clientAddress, rateLimit } from '@/lib/server/rateLimit';
 
 export const runtime = 'nodejs';
 
@@ -28,8 +29,8 @@ const bodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  if (!rateLimit(`investigate:${ip}`, 60, 60_000)) {
+  if (isCrossSiteRequest(req)) return crossSiteResponse();
+  if (!rateLimit(`investigate:${clientAddress(req.headers)}`, 60, 60_000)) {
     return NextResponse.json({ error: 'Terlalu banyak permintaan investigasi. Coba lagi sebentar.' }, { status: 429 });
   }
   let parsed;
@@ -42,6 +43,12 @@ export async function POST(req: NextRequest) {
 
   const finding = parsed.data.finding as unknown as RiskFinding;
   const documents = parsed.data.documents as unknown as WorkspaceDocument[];
-  const investigation = await investigate({ finding, documents }, parsed.data.entityName || finding.entityId);
-  return NextResponse.json(investigation);
+  try {
+    const investigation = await investigate({ finding, documents }, parsed.data.entityName || finding.entityId);
+    return NextResponse.json(investigation);
+  } catch (err) {
+    // The schema only checks that each document has an id; the tools read more.
+    // A half-formed document used to surface as an unhandled 500.
+    return failure('Data dokumen kasus tidak lengkap.', err, 422);
+  }
 }

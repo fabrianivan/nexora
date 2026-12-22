@@ -98,6 +98,7 @@ export function Sheet({
   footer,
   width = 'max-w-xl',
   side = 'right',
+  dark,
 }: {
   open: boolean;
   onClose: () => void;
@@ -107,22 +108,26 @@ export function Sheet({
   footer?: React.ReactNode;
   width?: string;
   side?: 'right' | 'left';
+  dark?: boolean;
 }) {
   const ref = useOverlay(open, onClose);
   if (!open) return null;
   return (
     <Portal>
       <div className="fixed inset-0 z-[60] flex">
-        <div className="absolute inset-0 bg-ink/25 animate-in" onClick={onClose} />
+        <div className="absolute inset-0 bg-ink/30 backdrop-blur-[1px] animate-in" onClick={onClose} />
         <div
           ref={ref}
           role="dialog"
           aria-modal="true"
           tabIndex={-1}
           className={cn(
-            'relative h-full w-full bg-surface shadow-xl flex flex-col animate-sheet outline-none',
+            'relative h-full w-full shadow-xl flex flex-col animate-sheet outline-none',
+            dark ? 'bg-nav' : 'bg-surface',
             width,
-            side === 'right' ? 'ml-auto border-l border-line' : 'mr-auto border-r border-line',
+            side === 'right'
+              ? dark ? 'ml-auto border-l border-nav-line' : 'ml-auto border-l border-line'
+              : dark ? 'mr-auto border-r border-nav-line' : 'mr-auto border-r border-line',
           )}
         >
           {title && (

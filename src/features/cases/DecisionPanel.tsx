@@ -5,11 +5,13 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeftRight, Check, CheckCheck, CircleSlash, RotateCcw, Scale, Sparkles, Undo2, UserCog } from 'lucide-react';
 import {
   applyCorrectionToItems,
+  newCorrectionLine,
   canApprove,
   decide,
   isCorrectionReflected,
   markCorrectionApplied,
   proposeDecision,
+  removeCorrectionFromItems,
   reopen,
   type FindingReview,
   type ReviewAction,
@@ -63,17 +65,46 @@ export function DecisionPanel({ finding }: { finding: RiskFinding }) {
     }
   };
 
+  const calc = ws.calculationFor(finding.entityId);
+
+  /**
+   * Take this case's correction back out of the reconciliation. A correction
+   * belongs there only while the case stands confirmed; left behind after a
+   * reopen or a "safe" ruling it kept taxable income overstated.
+   */
+  const reverseCorrection = (): string | null => {
+    if (!finding.correction) return null;
+    const { items, changed } = removeCorrectionFromItems(calc.items, finding.correction, `[${finding.id}]`);
+    if (!changed) return null;
+    ws.setCalculation(finding.entityId, { ...calc, items });
+    return `Koreksi fiskal akun ${finding.correction.accountCode} · ${money(finding.correction.amount, finding.country)} dikeluarkan dari rekonsiliasi.`;
+  };
+
   const approve = (ok: boolean) => {
     try {
-      write(decide(review, ws.actor, ok, checkerNote));
-      ws.logAudit(ok ? 'APPROVE_FINDING' : 'RETURN_FINDING', target, ok ? `Disetujui: ${review.proposal?.action === 'confirm' ? 'temuan dikonfirmasi' : 'temuan ditolak (aman)'}` : `Dikembalikan ke maker. ${checkerNote}`);
-      ui.toast(ok ? 'Keputusan disetujui.' : 'Usulan dikembalikan ke maker.', ok ? 'success' : 'info');
+      const next = decide(review, ws.actor, ok, checkerNote);
+      const reversed = next.status === 'dismissed' ? reverseCorrection() : null;
+      write(next);
+      ws.logAudit(ok ? 'APPROVE_FINDING' : 'RETURN_FINDING', target, ok ? `Disetujui: ${review.proposal?.action === 'confirm' ? 'temuan dikonfirmasi' : 'temuan ditolak (aman)'}${reversed ? ` ${reversed}` : ''}` : `Dikembalikan ke maker. ${checkerNote}`);
+      ui.toast(ok ? (reversed ? 'Keputusan disetujui. Koreksi fiskal kasus ini dikeluarkan dari rekonsiliasi.' : 'Keputusan disetujui.') : 'Usulan dikembalikan ke maker.', ok ? 'success' : 'info');
     } catch (e) {
       ui.toast((e as Error).message, 'warning');
     }
   };
 
-  const calc = ws.calculationFor(finding.entityId);
+  const reopenCase = () => {
+    try {
+      // Check the right to reopen before touching the reconciliation.
+      reopen(review, ws.actor);
+      const reversed = reverseCorrection();
+      write(reopen(review, ws.actor, undefined, reversed ?? undefined));
+      ws.logAudit('REOPEN_FINDING', target, reversed ? `Temuan dibuka kembali. ${reversed}` : 'Temuan dibuka kembali.');
+      ui.toast(reversed ? 'Temuan dibuka kembali. Koreksi fiskalnya dikeluarkan dari rekonsiliasi.' : 'Temuan dibuka kembali.');
+    } catch (e) {
+      ui.toast((e as Error).message, 'warning');
+    }
+  };
+
   const reflected = finding.correction ? isCorrectionReflected(calc.items, finding.correction, `[${finding.id}]`) : false;
   const hasAccountLine = Boolean(finding.correction && calc.items.some((i) => i.accountCode === finding.correction?.accountCode));
   const canApplyHere = Boolean(finding.correction);
@@ -85,18 +116,7 @@ export function DecisionPanel({ finding }: { finding: RiskFinding }) {
         const { items, changed } = applyCorrectionToItems(calc.items, finding.correction, `[${finding.id}]`, finding.ruleName);
         if (changed) ws.setCalculation(finding.entityId, { ...calc, items });
       } else {
-        const newLine = {
-          id: `REC-${Date.now().toString(36).toUpperCase()}`,
-          accountCode: finding.correction.accountCode,
-          accountName: finding.correction.accountName,
-          group: 'BEBAN_USAHA' as const,
-          commercialAmount: finding.correction.amount,
-          positiveCorrection: finding.correction.amount,
-          negativeCorrection: 0,
-          fiscalAmount: 0,
-          correctionReason: `${finding.ruleName} [${finding.id}]`,
-          legalBasis: finding.correction.basis,
-        };
+        const newLine = newCorrectionLine(`REC-${Date.now().toString(36).toUpperCase()}`, finding.correction, `[${finding.id}]`, finding.ruleName);
         ws.setCalculation(finding.entityId, { ...calc, items: [...calc.items, newLine] });
       }
     }
@@ -209,13 +229,13 @@ export function DecisionPanel({ finding }: { finding: RiskFinding }) {
               <span className="text-xs text-ink-3">oleh {review.decidedBy}</span>
             </div>
             {ws.isParentExec && (
-              <Button size="xs" variant="ghost" icon={<RotateCcw />} onClick={() => { write(reopen(review, ws.actor)); ws.logAudit('REOPEN_FINDING', target, 'Temuan dibuka kembali.'); ui.toast('Temuan dibuka kembali.'); }}>
+              <Button size="xs" variant="ghost" icon={<RotateCcw />} onClick={reopenCase}>
                 Buka kembali
               </Button>
             )}
           </div>
           {review.status === 'confirmed' && finding.correction && (
-            review.correctionApplied ? (
+            review.correctionApplied && reflected ? (
               <Callout tone="success" icon={<Scale />} title="Koreksi fiskal sudah diterapkan">
                 Akun {finding.correction.accountCode} · {money(finding.correction.amount, finding.country)}
               </Callout>
@@ -223,8 +243,8 @@ export function DecisionPanel({ finding }: { finding: RiskFinding }) {
               <Callout
                 tone="brand"
                 icon={<Scale />}
-                title={reflected ? 'Koreksi sudah tercermin di rekonsiliasi' : 'Koreksi fiskal siap diterapkan'}
-                action={<Button size="sm" variant="primary" onClick={applyCorrection}>{reflected ? 'Tandai selesai' : 'Terapkan'}</Button>}
+                title={reflected ? 'Koreksi sudah tercermin di rekonsiliasi' : review.correctionApplied ? 'Koreksi tidak lagi ada di rekonsiliasi' : 'Koreksi fiskal siap diterapkan'}
+                action={<Button size="sm" variant="primary" onClick={applyCorrection}>{reflected ? 'Tandai selesai' : review.correctionApplied ? 'Terapkan ulang' : 'Terapkan'}</Button>}
               >
                 Akun {finding.correction.accountCode} · +{money(finding.correction.amount, finding.country)} ke koreksi positif.
               </Callout>

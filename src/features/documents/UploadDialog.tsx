@@ -8,7 +8,7 @@ import { MULTI_COUNTRY_DATA } from '@/data/multiCountryTaxData';
 import { TAX_CONFIG } from '@/lib/tax';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { money } from '@/lib/format';
+import { money, todayIso } from '@/lib/format';
 import { Button, Callout, Checkbox, Dialog, SelectField, Spinner, TextField, cn } from '@/ui';
 import { useRouter } from 'next/navigation';
 import type { ScanResult } from '@/lib/scan';
@@ -39,7 +39,7 @@ interface FormState {
   ledger: string;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 
 /** Files up to this size are sent to the model; larger ones use the simulation. */
 const MAX_SEND_BYTES = 3 * 1024 * 1024;
@@ -288,10 +288,11 @@ export function UploadDialog({ open, onClose, onSaved }: { open: boolean; onClos
       ledger: isInvoice ? LEDGERS.find((l) => l.accountCode === f.ledger) : undefined,
     };
     const before = new Set(ws.findings.map((x) => x.id));
-    ws.updateCompliance((s) => ({ ...s, documents: [item, ...s.documents] }));
+    const reversed = ws.changeDocuments((docs) => [item, ...docs]);
+    const reversedNote = reversed ? ` ${reversed} koreksi fiskal dari kasus yang berubah dikeluarkan dari rekonsiliasi.` : '';
     const engineNote = scan.state === 'done' ? ` (${scan.engine.label}${scan.engine.model ? ` · ${scan.engine.model}` : ''})` : '';
     const hiddenNote = scan.state === 'done' && scan.hidden.length ? ` Teks instruksi tersembunyi diabaikan: "${scan.hidden[0]}".` : '';
-    ws.logAudit('UPLOAD_DOCUMENT', `${doc.number.value} · ${doc.counterparty.value}`, `${aiFilled ? `Diekstraksi dari ${file?.name ?? 'berkas'}${engineNote}` : 'Input manual'} untuk ${entity.legalName}.${hiddenNote}`);
+    ws.logAudit('UPLOAD_DOCUMENT', `${doc.number.value} · ${doc.counterparty.value}`, `${aiFilled ? `Diekstraksi dari ${file?.name ?? 'berkas'}${engineNote}` : 'Input manual'} untuk ${entity.legalName}.${hiddenNote}${reversedNote}`);
     onClose();
     onSaved?.(id);
     // Preview what the engine will find with this document included.
@@ -300,7 +301,7 @@ export function UploadDialog({ open, onClose, onSaved }: { open: boolean; onClos
       ws.entities.map((e) => ({ id: e.id, legalName: e.legalName, countryCode: e.countryCode, taxId: e.taxId })),
     ).findings.filter((x) => !before.has(x.id));
     ui.toast(
-      after.length ? `Dokumen disimpan — ${after.length} temuan risiko baru (${after.map((x) => x.ruleName).join(', ')}).` : 'Dokumen disimpan dan lolos analisis risiko.',
+      `${after.length ? `Dokumen disimpan — ${after.length} temuan risiko baru (${after.map((x) => x.ruleName).join(', ')}).` : 'Dokumen disimpan dan lolos analisis risiko.'}${reversedNote}`,
       after.length ? 'warning' : 'success',
       after.length ? { label: 'Buka kasus', onClick: () => router.push(`/cases?f=${encodeURIComponent(after[0].id)}`) } : undefined,
     );

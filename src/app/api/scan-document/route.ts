@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { MULTI_COUNTRY_DATA, type CountryCode } from '@/data/multiCountryTaxData';
-import { vendorFromFileName, type ScanField, type ScanResult } from '@/lib/scan';
+import { parseAmount, vendorFromFileName, type ScanField, type ScanResult } from '@/lib/scan';
 import { liveBadge, offlineBadge } from '@/lib/ai/badge';
-import { generate, geminiKey, geminiModel, stripCodeFence, textOf } from '@/lib/ai/gemini';
-import { rateLimit } from '@/lib/server/rateLimit';
+import { failureReason, generate, geminiKey, geminiModel, stripCodeFence, textOf } from '@/lib/ai/gemini';
+import { crossSiteResponse, isCrossSiteRequest } from '@/lib/server/guard';
+import { clientAddress, rateLimit } from '@/lib/server/rateLimit';
 
 export const runtime = 'nodejs';
 
@@ -41,13 +42,10 @@ function riskOf(fields: ScanResult['fields'], country: CountryCode, hidden: stri
   return reasons;
 }
 
-function num(v: unknown): number | undefined {
-  if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
-  if (typeof v === 'string') {
-    const n = Number(v.replace(/[^\d.-]/g, ''));
-    return Number.isFinite(n) && n >= 0 ? n : undefined;
-  }
-  return undefined;
+function num(v: unknown, country: CountryCode): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : undefined;
+  // The prompt asks for plain numbers, but a model sometimes copies the printed text.
+  return typeof v === 'string' ? parseAmount(v, country) : undefined;
 }
 
 function conf(v: unknown): number | undefined {
@@ -79,7 +77,7 @@ async function liveScan(body: z.infer<typeof bodySchema>): Promise<ScanResult> {
   };
   const amount = (k: string): ScanField<number> | undefined => {
     const f = field(k);
-    const v = num(f?.value);
+    const v = num(f?.value, body.country);
     return v !== undefined ? { value: v, confidence: conf(f?.confidence) } : undefined;
   };
   const date = str('date');
@@ -109,7 +107,7 @@ async function liveScan(body: z.infer<typeof bodySchema>): Promise<ScanResult> {
  * Without a model the scanner cannot read the file. It fills plausible values from
  * the file name so the flow can be demonstrated, and says so in the badge.
  */
-function simulatedScan(body: z.infer<typeof bodySchema>, notice: string, fallback = false): ScanResult {
+function simulatedScan(body: z.infer<typeof bodySchema>, notice: string): ScanResult {
   const { fileName, country } = body;
   const cfg = MULTI_COUNTRY_DATA[country];
   const lower = fileName.toLowerCase();
@@ -126,7 +124,20 @@ function simulatedScan(body: z.infer<typeof bodySchema>, notice: string, fallbac
     uuid: { value: `${country === 'MY' ? 'MYINV' : 'UUID'}-${Date.now().toString(36).toUpperCase()}` },
   };
   const riskReasons = riskOf(fields, country, []);
-  return { engine: offlineBadge(notice, fallback), fields, risk: riskReasons.length > 0, riskReasons, hiddenInstructions: [] };
+  return { engine: offlineBadge(notice), fields, risk: riskReasons.length > 0, riskReasons, hiddenInstructions: [] };
+}
+
+/**
+ * A real file the model could not read. Nothing is invented here: the only
+ * values that come back are the ones the user had already typed. The demo
+ * values above belong to the no-key simulation, where no file is being read.
+ */
+function unreadScan(body: z.infer<typeof bodySchema>, notice: string): ScanResult {
+  const fields: ScanResult['fields'] = {};
+  const vendor = body.customVendor?.trim();
+  if (vendor) fields.vendor = { value: vendor };
+  if (body.customDpp) fields.base = { value: body.customDpp };
+  return { engine: offlineBadge(notice, true), fields, risk: true, riskReasons: [notice], hiddenInstructions: [] };
 }
 
 function sampleTaxId(country: CountryCode): string {
@@ -140,8 +151,8 @@ function sampleTaxId(country: CountryCode): string {
 const SIM_NOTICE = 'Simulasi: tanpa GEMINI_API_KEY berkas tidak dibaca; nilai dibuat dari nama berkas. Periksa setiap field.';
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  if (!rateLimit(`scan:${ip}`, 60, 60_000)) {
+  if (isCrossSiteRequest(req)) return crossSiteResponse();
+  if (!rateLimit(`scan:${clientAddress(req.headers)}`, 60, 60_000)) {
     return NextResponse.json({ error: 'Terlalu banyak permintaan pindai dokumen. Coba lagi sebentar.' }, { status: 429 });
   }
   let raw: unknown;
@@ -156,12 +167,11 @@ export async function POST(req: NextRequest) {
 
   if (!geminiKey()) return NextResponse.json(simulatedScan(body, SIM_NOTICE));
   if (!body.data || !body.mimeType) {
-    return NextResponse.json(simulatedScan(body, 'Berkas lebih dari 3 MB tidak dikirim ke model; nilai dibuat dari nama berkas. Periksa setiap field.', true));
+    return NextResponse.json(unreadScan(body, 'Berkas lebih dari 3 MB tidak dikirim ke model. Isi setiap field secara manual.'));
   }
   try {
     return NextResponse.json(await liveScan(body));
   } catch (error) {
-    const reason = error instanceof Error ? error.message : 'Gemini gagal.';
-    return NextResponse.json(simulatedScan(body, `${reason} Nilai dibuat dari nama berkas; periksa setiap field.`, true));
+    return NextResponse.json(unreadScan(body, `${failureReason(error)} Berkas belum terbaca; isi setiap field secara manual atau pindai ulang.`));
   }
 }

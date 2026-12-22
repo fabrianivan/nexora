@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { validateSignIn } from '@/lib/account';
+import { isViewOnlyMember, roleDefFor, validateSignIn } from '@/lib/account';
 import { Button, Callout, Card, TextField } from '@/ui';
 import { AuthSplitLayout, GoogleMark } from './AuthShared';
 
@@ -34,8 +34,8 @@ export function SignInPage() {
       members: prev.members.map((m) => (m.id === member.id ? { ...m, lastActiveLabel: 'Sekarang' } : m)),
     }));
     ws.setActiveMemberId(member.id);
-    ws.logAudit('SIGN_IN', member.email, `Masuk sebagai ${member.name}.`);
-    if (member.roleId === 'view_only' || member.status === 'waiting') {
+    ws.logAudit('SIGN_IN', member.email, `Masuk sebagai ${member.name}.`, { name: member.name, role: roleDefFor(member.roleId).label });
+    if (isViewOnlyMember(member)) {
       router.push('/waiting');
     } else {
       ui.toast(`Masuk sebagai ${member.name}`, 'info');

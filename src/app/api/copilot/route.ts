@@ -11,8 +11,9 @@ import {
   type PoolChunk,
 } from '@/lib/ai/copilot';
 import { liveBadge, offlineBadge } from '@/lib/ai/badge';
-import { generate, geminiKey, geminiModel, stripCodeFence, textOf } from '@/lib/ai/gemini';
-import { rateLimit } from '@/lib/server/rateLimit';
+import { failureReason, generate, geminiKey, geminiModel, stripCodeFence, textOf } from '@/lib/ai/gemini';
+import { crossSiteResponse, isCrossSiteRequest } from '@/lib/server/guard';
+import { clientAddress, rateLimit } from '@/lib/server/rateLimit';
 import type { CaseContext } from '@/lib/cases';
 
 export const runtime = 'nodejs';
@@ -183,8 +184,8 @@ function offlineAnswer(req: CopilotRequest, chunks: PoolChunk[], notice?: string
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  if (!rateLimit(`copilot:${ip}`, 60, 60_000)) {
+  if (isCrossSiteRequest(req)) return crossSiteResponse();
+  if (!rateLimit(`copilot:${clientAddress(req.headers)}`, 60, 60_000)) {
     return NextResponse.json({ error: 'Terlalu banyak permintaan ke Copilot. Coba lagi sebentar.' }, { status: 429 });
   }
   let raw: unknown;
@@ -218,8 +219,7 @@ export async function POST(req: NextRequest) {
     try {
       return NextResponse.json(await liveAnswer(request, chunks));
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Gemini gagal.';
-      return NextResponse.json(offlineAnswer(request, chunks, `${reason} Mesin lokal menjawab dari sumber yang sama.`, true));
+      return NextResponse.json(offlineAnswer(request, chunks, `${failureReason(error)} Mesin lokal menjawab dari sumber yang sama.`, true));
     }
   }
   return NextResponse.json(offlineAnswer(request, chunks));

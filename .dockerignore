@@ -3,3 +3,8 @@ node_modules
 .git
 .env*.local
 npm-debug.log*
+# Next standalone copies .env files into the image; keep secrets and the local database out.
+.env
+.env.*
+!.env.example
+sql/*.sqlite*

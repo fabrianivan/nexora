@@ -299,7 +299,9 @@ export function selectChunks(req: CopilotRequest, limit = 6): PoolChunk[] {
     add(cc.find((c) => c.id === 'CASE-CORR') ?? null);
     add(cc.find((c) => c.id === 'CASE-BRIEF') ?? null);
     add(cc.find((c) => c.id === 'CASE-NEXT') ?? null);
-    for (const id of RULE_SOURCES[req.case.rule] ?? []) add(ruleChunk(id));
+    // `rule` arrives from the request body: "constructor" must not reach Object.prototype.
+    const sources = Object.hasOwn(RULE_SOURCES, req.case.rule) ? RULE_SOURCES[req.case.rule] : [];
+    for (const id of sources) add(ruleChunk(id));
   }
   const priority = Boolean(req.findings?.length) && PRIORITY_RE.test(q);
   if (priority) workspaceChunks(req.findings!).slice(0, 5).forEach(add);

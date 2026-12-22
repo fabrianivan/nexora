@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { Logo } from '@/shell/Sidebar';
-import { cn } from '@/ui';
+import { NexoraSymbol, cn } from '@/ui';
 
 export function GoogleMark() {
   return (
@@ -38,43 +38,49 @@ export function AuthSplitLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col lg:grid lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)]">
-      {/* Left editorial panel */}
-      <aside className="border-b lg:border-b-0 lg:border-r border-line bg-canvas px-6 sm:px-10 py-8 lg:py-12 flex flex-col justify-between gap-10">
-        <div>
-          <Link href="/" className="inline-block rounded-md" aria-label="Nexora, beranda">
-            <Logo />
+    <div className="min-h-screen bg-canvas text-ink flex flex-col lg:grid lg:grid-cols-[minmax(0,456px)_minmax(0,1fr)]">
+      {/* Left signature Deep Forest brand panel */}
+      <aside className="surface-forest relative overflow-hidden border-b lg:border-b-0 lg:border-r border-nav-line px-6 sm:px-10 py-8 lg:py-12 flex flex-col justify-between gap-10 text-nav-ink">
+        <div aria-hidden className="forest-grid pointer-events-none absolute inset-0 opacity-60" />
+        <NexoraSymbol
+          variant="inverted"
+          className="pointer-events-none absolute -right-6 -bottom-10 h-60 opacity-[0.06]"
+        />
+
+        <div className="relative">
+          <Link href="/" className="inline-block rounded-md focus-visible:outline-accent-400" aria-label="Nexora, beranda">
+            <Logo variant="inverted" />
           </Link>
 
           <div className="mt-12 lg:mt-20">
-            <div className="eyebrow">{eyebrow}</div>
-            <h1 className="mt-3 font-serif text-[32px] sm:text-[38px] leading-[1.08] tracking-[-0.02em] text-ink text-balance">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent-400">{eyebrow}</div>
+            <h1 className="mt-3 font-serif text-[32px] sm:text-[38px] leading-[1.08] tracking-[-0.02em] text-cream text-balance">
               {headline}
             </h1>
           </div>
 
           {steps && (
-            <ol className="mt-8 border-t border-line divide-y divide-line">
+            <ol className="mt-8 border-t border-nav-line divide-y divide-nav-line">
               {steps.map((s) => (
                 <li key={s.number} className="flex items-start gap-3.5 py-4">
                   <span
                     className={cn(
                       'mt-0.5 size-6 rounded-full inline-flex items-center justify-center text-xs font-semibold shrink-0',
                       s.state === 'done'
-                        ? 'bg-success-600 text-white'
+                        ? 'bg-[#2f855a] text-cream'
                         : s.state === 'current'
-                          ? 'bg-ink text-white'
-                          : 'border border-line-strong text-ink-4 bg-surface',
+                          ? 'bg-accent-400 text-brand-900'
+                          : 'border border-white/25 text-nav-ink-3 bg-white/[0.04]',
                     )}
                   >
                     {s.state === 'done' ? <Check className="size-3.5" strokeWidth={2.5} /> : s.number}
                   </span>
                   <div className="min-w-0">
-                    <div className={cn('text-[14px] font-medium', s.state === 'upcoming' ? 'text-ink-3' : 'text-ink')}>
+                    <div className={cn('text-[14px] font-medium', s.state === 'upcoming' ? 'text-nav-ink-2' : 'text-cream')}>
                       {s.title}
                     </div>
-                    <div className="text-[12.5px] text-ink-3 mt-0.5">
-                      {s.state === 'done' ? <span className="text-success-700 font-medium">Selesai</span> : s.description}
+                    <div className="text-[12.5px] text-nav-ink-3 mt-0.5">
+                      {s.state === 'done' ? <span className="text-[#86efac] font-medium">Selesai</span> : s.description}
                     </div>
                   </div>
                 </li>
@@ -83,28 +89,28 @@ export function AuthSplitLayout({
           )}
 
           {rules && (
-            <ul className="mt-8 border-t border-line divide-y divide-line">
+            <ul className="mt-8 border-t border-nav-line divide-y divide-nav-line">
               {rules.map((r) => (
                 <li key={r.title} className="py-4">
-                  <div className="text-[14px] font-medium text-ink">{r.title}</div>
-                  <div className="text-[13px] text-ink-3 mt-0.5">{r.body}</div>
+                  <div className="text-[14px] font-medium text-cream">{r.title}</div>
+                  <div className="text-[13px] text-nav-ink-2/90 mt-0.5 leading-relaxed">{r.body}</div>
                 </li>
               ))}
             </ul>
           )}
         </div>
 
-        <footer className="flex items-center gap-4 text-[12px] text-ink-4">
+        <footer className="relative flex items-center gap-4 text-[12px] text-nav-ink-3">
           <span>© 2026 Nexora</span>
           <span>·</span>
-          <Link href="/#tata-kelola" className="hover:text-ink">Keamanan</Link>
+          <Link href="/#tata-kelola" className="hover:text-cream transition-colors">Keamanan</Link>
           <span>·</span>
-          <Link href="/#produk" className="hover:text-ink">Produk</Link>
+          <Link href="/#produk" className="hover:text-cream transition-colors">Produk</Link>
         </footer>
       </aside>
 
-      {/* Right form stage */}
-      <main id="utama" className="flex-1 bg-surface/65 px-4 sm:px-8 py-10 lg:py-16 grid place-items-center">
+      {/* Right warm-paper form stage */}
+      <main id="utama" className="flex-1 bg-canvas px-4 sm:px-8 py-10 lg:py-16 grid place-items-center">
         <div className="w-full max-w-[460px]">{children}</div>
       </main>
     </div>

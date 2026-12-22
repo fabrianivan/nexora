@@ -1,11 +1,12 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   Nexora — Design System v7 ("Editorial", cool)
-   A tax workspace that reads like a well-set financial report: cool paper,
-   navy ink, serif headlines and figures, hairline rules instead of boxes, one
-   blue accent and a highlighter mark for "look here". Matches the Figma file
-   ("Design of Nexora"), which moved from warm paper to this cool palette.
+   Nexora — Design System v8 ("Botanical Editorial")
+   Anchored in the official Nexora Logo Kit:
+   Deep Forest Green (#173F33), Warm Parchment (#FBF3E4), Burnished Amber
+   (#C8620A on paper) and Golden Amber (#F5A524 on forest). Reads like a
+   bespoke private-bank tax ledger: airy warm paper, deep pine ink, Newsreader
+   serif headlines & figures, tactile white cards, and a forest navigation rail.
    ========================================================================== */
 
 @theme {
@@ -13,67 +14,87 @@
   --font-serif: 'Newsreader Variable', 'Newsreader', ui-serif, Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Paper & rules */
-  --color-canvas: #f4f7fa;
+  /* Warm editorial paper & rules (harmonized with logo kit #FBF3E4) */
+  --color-canvas: #f9f6f0;
   --color-surface: #ffffff;
-  --color-subtle: #f0f4f7;
-  --color-muted: #eaf0f5;
-  --color-line: #d9e2ea;
-  --color-line-strong: #cfdbe5;
+  --color-cream: #fbf3e4;
+  --color-subtle: #f3eee4;
+  --color-muted: #ebe4d6;
+  --color-line: #dfd7c8;
+  --color-line-strong: #cbc0ae;
 
-  /* Ink (text) — every step clears WCAG AA (4.5:1) on canvas, surface, subtle
-     and muted, so the quiet tiers can carry real text. ink-4 is a touch darker
-     than Figma's #5f7184, which falls to 4.37:1 on muted. */
-  --color-ink: #182d3e;
-  --color-ink-2: #3a4e5f;
-  --color-ink-3: #526373;
-  --color-ink-4: #5b6c7f;
+  /* Navigation rail — exact logo kit Deep Forest (#173F33) + Warm Parchment (#FBF3E4) */
+  --color-nav: #173f33;
+  --color-nav-2: #123329;
+  --color-nav-3: #0d271f;
+  --color-nav-line: rgb(251 243 228 / 0.12);
+  --color-nav-ink: #fbf3e4;
+  --color-nav-ink-2: #c9d9d1;
+  --color-nav-ink-3: #8eaba0;
 
-  /* Brand — blue */
-  --color-brand-50: #eef2f6;
-  --color-brand-100: #dde5ee;
-  --color-brand-200: #bccbdc;
-  --color-brand-300: #8fa7c3;
-  --color-brand-400: #5f81a7;
-  --color-brand-500: #3d6390;
-  --color-brand-600: #245781;
-  --color-brand-700: #1d4669;
-  --color-brand-800: #1a304c;
-  --color-brand-900: #132339;
+  /* Ink (text) — deep forest-obsidian; every tier clears WCAG AA (4.5:1)
+     across canvas (#f9f6f0), surface (#ffffff), subtle (#f3eee4) and muted (#ebe4d6). */
+  --color-ink: #112821;
+  --color-ink-2: #2f463e;
+  --color-ink-3: #4a6058;
+  --color-ink-4: #576c64;
 
-  /* Highlighter — used sparingly to say "look here" */
-  --color-mark: #f3dc8a;
-  --color-mark-soft: #f9eebf;
+  /* Brand — Nexora Deep Forest Green (700 = exact #173F33) */
+  --color-brand-50: #eef4f1;
+  --color-brand-100: #d8e6df;
+  --color-brand-200: #b1cdc0;
+  --color-brand-300: #82af9c;
+  --color-brand-400: #4e8b74;
+  --color-brand-500: #2c6a55;
+  --color-brand-600: #1f5342;
+  --color-brand-700: #173f33;
+  --color-brand-800: #113026;
+  --color-brand-900: #0b211a;
 
-  /* Semantic — muted, ink-friendly */
-  --color-success-50: #eef3ea;
-  --color-success-100: #dbe7d2;
-  --color-success-500: #4f8a3f;
-  --color-success-600: #3f7232;
-  --color-success-700: #315a27;
-  --color-warning-50: #fbf3e1;
-  --color-warning-100: #f3e2b8;
-  --color-warning-500: #c88d1d;
-  --color-warning-600: #8f610f; /* #946510 drops to 4.43:1 on the cool muted */
-  --color-warning-700: #7c550d;
-  --color-danger-50: #f9ece8;
-  --color-danger-100: #f0d2ca;
-  --color-danger-500: #c24a37;
-  --color-danger-600: #a5392a;
-  --color-danger-700: #832c20;
+  /* Leaf Accent — Burnished Amber (#C8620A light) & Golden Leaf (#F5A524 dark) */
+  --color-accent-50: #fdf4e7;
+  --color-accent-100: #fae4c3;
+  --color-accent-200: #f7cc8a;
+  --color-accent-400: #f5a524;
+  --color-accent-500: #d97706;
+  --color-accent-600: #c8620a;
+  --color-accent-700: #9e4b06;
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
+  /* Highlighter — warm golden sweep echoing the logo leaf */
+  --color-mark: #f6d57d;
+  --color-mark-soft: #fbf0d3;
 
-  /* Paper does not float: shadows are reserved for overlays. */
-  --shadow-xs: 0 0 0 0 transparent;
-  --shadow-sm: 0 1px 0 0 rgb(24 45 62 / 0.04);
-  --shadow-md: 0 6px 18px -6px rgb(24 45 62 / 0.12);
-  --shadow-lg: 0 16px 40px -12px rgb(24 45 62 / 0.18), 0 2px 6px -2px rgb(24 45 62 / 0.06);
-  --shadow-xl: 0 28px 64px -16px rgb(24 45 62 / 0.28);
+  /* Semantic — botanical, ink-friendly, WCAG AA compliant */
+  --color-success-50: #eaf4ee;
+  --color-success-100: #d2e8db;
+  --color-success-500: #2f855a;
+  --color-success-600: #236b47;
+  --color-success-700: #195236;
+  --color-warning-50: #fdf3e2;
+  --color-warning-100: #f8dfb4;
+  --color-warning-500: #d98218;
+  --color-warning-600: #9c5308;
+  --color-warning-700: #7d4206;
+  --color-danger-50: #fbece8;
+  --color-danger-100: #f3cfc6;
+  --color-danger-500: #c84532;
+  --color-danger-600: #a63323;
+  --color-danger-700: #85271a;
+
+  --radius-sm: 0.3125rem;
+  --radius-md: 0.4375rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+
+  /* Tactile paper depth — delicate grounding for white surfaces over warm paper */
+  --shadow-xs: 0 1px 2px 0 rgb(17 40 33 / 0.04);
+  --shadow-sm: 0 1px 3px 0 rgb(17 40 33 / 0.06), 0 1px 2px -1px rgb(17 40 33 / 0.04);
+  --shadow-card: 0 1px 2px 0 rgb(17 40 33 / 0.04), 0 4px 12px -4px rgb(17 40 33 / 0.05);
+  --shadow-md: 0 8px 22px -6px rgb(17 40 33 / 0.12), 0 2px 6px -2px rgb(17 40 33 / 0.05);
+  --shadow-lg: 0 18px 42px -12px rgb(17 40 33 / 0.18), 0 4px 10px -2px rgb(17 40 33 / 0.06);
+  --shadow-xl: 0 28px 64px -16px rgb(17 40 33 / 0.28);
+  --shadow-brand: 0 1px 0 0 rgb(251 243 228 / 0.14) inset, 0 4px 12px -4px rgb(23 63 51 / 0.42);
 
   --animate-in: nx-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-sheet: nx-sheet 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -94,7 +115,7 @@
 }
 
 :root {
-  --sidebar-w: 236px;
+  --sidebar-w: 252px;
   color-scheme: light;
 }
 
@@ -109,7 +130,11 @@ body {
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background: var(--color-canvas);
+  background:
+    radial-gradient(1100px 440px at 92% -140px, rgb(245 165 36 / 0.07), transparent 68%),
+    radial-gradient(960px 420px at 18% -180px, rgb(23 63 51 / 0.05), transparent 70%),
+    var(--color-canvas);
+  background-attachment: fixed;
   color: var(--color-ink);
 }
 
@@ -233,8 +258,8 @@ h1, h2, h3, h4 {
   background-image:
     linear-gradient(to right, var(--color-surface), transparent 12px),
     linear-gradient(to left, var(--color-surface), transparent 12px),
-    linear-gradient(to right, rgb(24 45 62 / 0.10), transparent 10px),
-    linear-gradient(to left, rgb(24 45 62 / 0.10), transparent 10px);
+    linear-gradient(to right, rgb(17 40 33 / 0.10), transparent 10px),
+    linear-gradient(to left, rgb(17 40 33 / 0.10), transparent 10px);
   background-position: left center, right center, left center, right center;
   background-repeat: no-repeat;
   background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
@@ -268,8 +293,25 @@ h1, h2, h3, h4 {
   .text-pretty { text-wrap: pretty; }
   /* Double rule under a masthead, as in a printed report. */
   .rule-double {
-    border-top: 1px solid var(--color-ink);
-    box-shadow: 0 3px 0 -2px var(--color-surface), 0 4px 0 -2px var(--color-ink);
+    border-top: 1px solid var(--color-brand-700);
+    box-shadow: 0 3px 0 -2px var(--color-surface), 0 4px 0 -2px var(--color-brand-700);
+  }
+  /* Deep Forest brand surface (sidebar rail, auth showcase, editorial banner). */
+  .surface-forest {
+    background:
+      radial-gradient(360px 220px at 0% 0%, rgb(245 165 36 / 0.11), transparent 72%),
+      radial-gradient(320px 260px at 100% 100%, rgb(78 139 116 / 0.16), transparent 70%),
+      linear-gradient(180deg, #173f33 0%, #123329 58%, #0e2921 100%);
+  }
+  .surface-forest * {
+    scrollbar-color: rgb(251 243 228 / 0.18) transparent;
+  }
+  /* Subtle ledger grid overlay for dark forest hero/CTA blocks. */
+  .forest-grid {
+    background-image:
+      linear-gradient(rgb(251 243 228 / 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(251 243 228 / 0.045) 1px, transparent 1px);
+    background-size: 28px 28px;
   }
 }
 

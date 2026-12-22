@@ -20,7 +20,7 @@ import {
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { computeCit, fiscalOf, RETURN_FORM } from '@/lib/cit';
-import { isUnresolved } from '@/lib/compliance';
+import { isCorrectionPending, isUnresolved } from '@/lib/compliance';
 import { createReturnDraft, returnDraftToXml } from '@/lib/returns';
 import { downloadFile } from '@/lib/download';
 import { dateShort, dateTime, money } from '@/lib/format';
@@ -74,7 +74,9 @@ export function TaxReturnPage() {
     const findings = ws.findings.filter((f) => f.entityId === entity.id);
     const unresolved = findings.filter((f) => isUnresolved(ws.reviewOf(f.id).status));
     const critical = unresolved.filter((f) => f.severity === 'critical');
-    const pendingCorr = findings.filter((f) => ws.reviewOf(f.id).status === 'confirmed' && f.correction && !ws.reviewOf(f.id).correctionApplied);
+    // Judged against the reconciliation itself, not only the review flag.
+    const reconItems = ws.calculationFor(entity.id).items;
+    const pendingCorr = findings.filter((f) => isCorrectionPending(f, ws.reviewOf(f.id), reconItems));
     const pendingDocs = ws.compliance.documents.filter((d) => d.doc.entityId === entity.id && d.status !== 'verified');
     const legal = entity.documents.filter((d) => d.status !== 'Verified by Document AI');
     return [
@@ -107,6 +109,12 @@ export function TaxReturnPage() {
   const checker = ws.personas.find((p) => p.canViewAll && p.entityRole === 'PARENT' && p.name !== ret.creator?.name);
 
   const approve = () => {
+    // The checklist blocks submission, so it has to block approval too: a case
+    // opened after submission was being signed off with figures that missed it.
+    if (blocked) {
+      ui.toast('Selesaikan pemeriksaan wajib sebelum menyetujui SPT.', 'warning');
+      return;
+    }
     const figures = { commercialProfit: live.commercialProfit, positive: live.positive, negative: live.negative, taxableIncome: live.taxableIncome, taxDue: live.taxDue, credits: live.credits, payable: live.payable, overpaid: live.overpaid };
     write(
       { ...ret, returnStatus: 'Approved', approver: { name: ws.persona.name, role }, approvedAt: now(), figures, history: [...history, { at: now(), by: ws.persona.name, role, action: 'Disetujui checker' }] },
@@ -123,12 +131,26 @@ export function TaxReturnPage() {
     ui.toast('SPT dibuka kembali sebagai draf.', 'info');
   };
   const issueBilling = () => {
-    const amount = fig.payable;
-    const code = country === 'ID' ? `0${Date.now().toString().slice(-14)}` : `${country}-${Date.now().toString(36).toUpperCase()}`;
-    const id = `PAY-${entity.id}-CIT`;
+    const baseId = `PAY-${entity.id}-CIT`;
     const label = country === 'ID' ? 'PPh Badan Tahunan (Pasal 29)' : `${form.short} — balance due`;
-    const existing = ws.payments.find((p) => p.id === id || (p.entityId === entity.id && p.taxType === label && p.status !== 'Dibayar'));
-    const liability = { id: existing?.id ?? id, entityId: entity.id, taxType: label, kapKjs: country === 'ID' ? '411126-200' : form.authority, period: 'Tahun Pajak 2026', amount, dueDate: form.deadline, status: 'Belum dibayar' as const, billingCode: code };
+    const mine = ws.payments.filter((p) => p.entityId === entity.id && (p.id.startsWith(baseId) || p.taxType === label));
+    // A settled liability is the record of money already sent, with its NTPN.
+    // Re-issuing after a reopen used to replace it with a fresh unpaid one for
+    // the full amount. Now it stays, and only the uncovered part is billed.
+    const alreadyPaid = mine.filter((p) => p.status === 'Dibayar').reduce((s, p) => s + p.amount, 0);
+    const amount = Math.max(0, fig.payable - alreadyPaid);
+    if (amount <= 0) {
+      write({ ...ret, returnStatus: 'Ready', history: [...history, { at: now(), by: ws.persona.name, role, action: 'Setoran sebelumnya menutup kurang bayar' }] }, ['ISSUE_BILLING_CODE', `${label}: tidak ada kurang bayar tambahan; sudah disetor ${money(alreadyPaid, country)}.`]);
+      ui.toast('Setoran sebelumnya sudah menutup kurang bayar. Tidak ada kode billing baru.', 'info');
+      return;
+    }
+    // DJP billing codes are 15 digits; the old slice produced 14.
+    const code = country === 'ID' ? Date.now().toString().padStart(15, '0') : `${country}-${Date.now().toString(36).toUpperCase()}`;
+    const existing = mine.find((p) => p.status !== 'Dibayar');
+    const taken = new Set(ws.payments.map((p) => p.id));
+    let id = existing?.id ?? baseId;
+    for (let n = 2; !existing && taken.has(id); n += 1) id = `${baseId}-${n}`;
+    const liability = { id, entityId: entity.id, taxType: label, kapKjs: country === 'ID' ? '411126-200' : form.authority, period: 'Tahun Pajak 2026', amount, dueDate: form.deadline, status: 'Belum dibayar' as const, billingCode: code };
     ws.setPayments(existing ? ws.payments.map((p) => (p.id === existing.id ? liability : p)) : [liability, ...ws.payments]);
     write({ ...ret, returnStatus: 'Ready', history: [...history, { at: now(), by: ws.persona.name, role, action: `Kode billing ${code} diterbitkan` }] }, ['ISSUE_BILLING_CODE', `${label} ${money(amount, country)} · kode ${code}`]);
     ui.toast(`Kode billing ${code} diterbitkan.`, 'success', { label: 'Buka pembayaran', onClick: () => router.push('/payments') });
@@ -199,11 +221,11 @@ export function TaxReturnPage() {
               onChange={setSection}
               items={[
                 { id: 'main', label: country === 'ID' ? 'Formulir induk' : 'Main form' },
-                { id: 'l1', label: country === 'ID' ? 'Lampiran I · rekonsiliasi' : 'Schedule · reconciliation' },
-                { id: 'l2', label: country === 'ID' ? 'Lampiran II · HPP & beban' : 'Schedule · expenses' },
-                { id: 'l3', label: country === 'ID' ? 'Lampiran III · kredit pajak' : 'Schedule · tax credits' },
-                { id: 'l4', label: country === 'ID' ? 'Lampiran IV · PPh final' : 'Schedule · final/exempt' },
-                { id: 'l5', label: country === 'ID' ? 'Lampiran V · pemegang saham' : 'Schedule · shareholders' },
+                { id: 'l1', label: country === 'ID' ? 'Lampiran I' : 'Schedule I' },
+                { id: 'l2', label: country === 'ID' ? 'Lampiran II' : 'Schedule II' },
+                { id: 'l3', label: country === 'ID' ? 'Lampiran III' : 'Schedule III' },
+                { id: 'l4', label: country === 'ID' ? 'Lampiran IV' : 'Schedule IV' },
+                { id: 'l5', label: country === 'ID' ? 'Lampiran V' : 'Schedule V' },
               ]}
             />
             {section === 'main' && (
@@ -445,7 +467,7 @@ export function TaxReturnPage() {
                   {canCheck ? (
                     <div className="grid grid-cols-2 gap-2">
                       <Button icon={<Undo2 />} onClick={sendBack}>Kembalikan</Button>
-                      <Button variant="primary" icon={<CheckCheck />} onClick={approve}>Setujui</Button>
+                      <Button variant="primary" icon={<CheckCheck />} onClick={approve} disabled={blocked}>Setujui</Button>
                     </div>
                   ) : (
                     <Callout
