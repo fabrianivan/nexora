@@ -70,8 +70,30 @@ export function relativeDays(iso: string, today = new Date()): string {
   return d > 0 ? `${d} hari lagi` : `terlambat ${-d} hari`;
 }
 
-export function nowWib(): string {
-  const d = new Date();
+/**
+ * Today in the viewer's own time zone, as YYYY-MM-DD. `toISOString()` is UTC,
+ * so before 07:00 in Jakarta it still names yesterday: a payment recorded at
+ * 06:30 was dated the day before, and a new deadline was born overdue.
+ */
+export function todayIso(now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} WIB`;
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+const WIB_CLOCK = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Audit timestamp. The suffix says WIB, so the clock is Jakarta's wherever the browser is. */
+export function nowWib(now = new Date()): string {
+  const parts = WIB_CLOCK.formatToParts(now);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '00';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')} WIB`;
 }

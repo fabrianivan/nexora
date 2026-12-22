@@ -50,6 +50,17 @@ export interface GenerateRequest {
 
 export class GeminiError extends Error {}
 
+const TIMEOUT_MESSAGE = 'Gemini tidak merespons tepat waktu.';
+
+/**
+ * The sentence shown in an engine badge when a live call failed. Only our own
+ * messages pass through; a parser or network error would otherwise put text
+ * like "Unterminated string in JSON at position 72" in front of the user.
+ */
+export function failureReason(error: unknown): string {
+  return error instanceof GeminiError ? error.message : 'Jawaban Gemini tidak dapat dibaca.';
+}
+
 /** One generateContent call. Returns the first candidate's content. */
 export async function generate(req: GenerateRequest, fetchImpl: typeof fetch = fetch): Promise<GeminiContent> {
   const key = geminiKey();
@@ -66,17 +77,29 @@ export async function generate(req: GenerateRequest, fetchImpl: typeof fetch = f
   };
   if (req.tools?.length) body.tools = [{ functionDeclarations: req.tools }];
 
-  const res = await withTimeout(
-    fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  // The signal cancels the upstream request itself, so a timed-out call stops
+  // uploading and generating. withTimeout stays as a backstop for a fetch
+  // implementation that ignores the signal, and now covers reading the body too.
+  const timeoutMs = geminiTimeoutMs();
+  const signal = AbortSignal.timeout(timeoutMs);
+  const call = async () => {
+    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify(body),
-    }),
-    geminiTimeoutMs(),
-    'Gemini tidak merespons tepat waktu.',
-  );
-  if (!res.ok) throw new GeminiError(`Gemini HTTP ${res.status}`);
-  const payload = (await res.json()) as { candidates?: { content?: GeminiContent }[] };
+      signal,
+    });
+    if (!res.ok) throw new GeminiError(`Gemini HTTP ${res.status}`);
+    return (await res.json()) as { candidates?: { content?: GeminiContent }[] };
+  };
+  let payload: { candidates?: { content?: GeminiContent }[] };
+  try {
+    payload = await withTimeout(call(), timeoutMs + 250, TIMEOUT_MESSAGE);
+  } catch (error) {
+    if (error instanceof GeminiError) throw error;
+    const timedOut = signal.aborted || (error instanceof Error && error.message === TIMEOUT_MESSAGE);
+    throw new GeminiError(timedOut ? TIMEOUT_MESSAGE : 'Gemini tidak dapat dihubungi.');
+  }
   const content = payload.candidates?.[0]?.content;
   if (!content?.parts?.length) throw new GeminiError('Gemini tidak mengembalikan konten.');
   return { role: 'model', parts: content.parts };

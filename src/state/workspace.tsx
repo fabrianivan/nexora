@@ -18,18 +18,21 @@ import {
   SEED_TAX_RETURN,
 } from '@/data/seed';
 import {
+  correctionsLost,
   createInitialComplianceState,
   normalizeComplianceState,
+  removeFindingCorrections,
   runRiskEngine,
   type Actor,
   type ComplianceState,
   type FindingReview,
   type RiskFinding,
+  type WorkspaceDocument,
 } from '@/lib/compliance';
 import { nowWib } from '@/lib/format';
 import { MULTI_COUNTRY_DATA, type CountryCode } from '@/data/multiCountryTaxData';
 import { DEFAULT_CREDITS } from '@/lib/cit';
-import { createInitialAccountState, normalizeAccountState, type AccountState, type TeamMember } from '@/lib/account';
+import { actorIdFor, createInitialAccountState, isViewOnlyMember, normalizeAccountState, personaIdForMember, resolveActiveMember, type AccountState, type TeamMember } from '@/lib/account';
 import { createInitialOwnershipState, normalizeOwnershipState, type OwnershipState } from '@/lib/ownershipChain';
 import type {
   AuditLogRecord,
@@ -76,10 +79,16 @@ export interface Workspace {
   setCalendar: (next: CalendarEvent[]) => void;
   studies: StudyItem[];
   auditLogs: AuditLogRecord[];
-  logAudit: (action: string, target: string, details: string) => void;
+  /** `as` names who acted when that is not yet the signed-in member (signing in, signing up). */
+  logAudit: (action: string, target: string, details: string, as?: { name: string; role: string }) => void;
 
   compliance: ComplianceState;
   updateCompliance: (fn: (s: ComplianceState) => ComplianceState) => void;
+  /**
+   * Change the document set. A correction applied for a case that does not
+   * survive the change comes back out of the reconciliation. Returns how many.
+   */
+  changeDocuments: (fn: (docs: WorkspaceDocument[]) => WorkspaceDocument[], also?: (s: ComplianceState) => ComplianceState) => number;
   findings: RiskFinding[];
   zScoreReady: boolean;
   reviewOf: (findingId: string) => FindingReview;
@@ -88,6 +97,8 @@ export interface Workspace {
   updateAccount: (fn: (s: AccountState) => AccountState) => void;
   activeMember: TeamMember;
   isViewOnly: boolean;
+  /** Counts writes refused because the member is view-only, so the shell can say so. */
+  deniedWrites: number;
   setActiveMemberId: (memberId: string) => void;
 
   ownership: OwnershipState;
@@ -283,7 +294,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
     const overlay = handoff.current;
     try {
-      const res = await fetch('/api/db/bootstrap', { cache: 'no-store' });
+      // Pages wait for this before they render, so it must not be able to hang.
+      const res = await fetch('/api/db/bootstrap', { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
       if (res.ok) {
         const data = (await res.json()) as BootstrapPayload;
         if (Object.keys(overlay).length) data.appState = { ...data.appState, ...overlay };
@@ -303,24 +315,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   // ── RBAC ───────────────────────────────────────────────────────────────
-  const activeMember: TeamMember = useMemo(() => {
-    if (activeMemberOverrideId) {
-      const found = account.members.find((m) => m.id === activeMemberOverrideId);
-      if (found) return found;
-    }
-    return (
-      account.members.find((m) => m.personaId === personaId) ??
-      account.members[0]
-    );
-  }, [activeMemberOverrideId, account.members, personaId]);
+  const activeMember: TeamMember = useMemo(
+    () => resolveActiveMember(account.members, activeMemberOverrideId, personaId),
+    [activeMemberOverrideId, account.members, personaId],
+  );
 
-  const isViewOnly = activeMember.roleId === 'view_only' || activeMember.status === 'waiting';
+  const isViewOnly = isViewOnlyMember(activeMember);
 
+  // The persona gives the scope; the person is the member. A new sign-up with
+  // the CFO role used to become the seed CFO outright: her name on the screen,
+  // on every audit entry, and her id in maker-checker.
   const persona = useMemo(() => {
-    const matched = PERSONAS.find((p) => p.id === (activeMember.personaId ?? personaId));
+    const matched = PERSONAS.find((p) => p.id === (personaIdForMember(activeMember) ?? personaId)) ?? PERSONAS[0];
     if (isViewOnly) {
       return {
-        ...(matched ?? PERSONAS[0]),
+        ...matched,
         id: activeMember.id,
         name: activeMember.name,
         title: 'Menunggu peran (Lihat saja)',
@@ -333,8 +342,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         accessibleEntityIds: [],
       };
     }
-    return matched ?? PERSONAS[0];
-  }, [activeMember, isViewOnly, personaId]);
+    return {
+      ...matched,
+      id: actorIdFor(account.members, activeMember, matched.id),
+      name: activeMember.name,
+      email: activeMember.email,
+      avatarInitials: activeMember.avatarInitials,
+      avatarBg: activeMember.avatarBg,
+    };
+  }, [account.members, activeMember, isViewOnly, personaId]);
+
+  // View-only members read. Nothing they trigger may change workspace data.
+  const [deniedWrites, setDeniedWrites] = useState(0);
+  const denyWrite = useCallback(() => setDeniedWrites((n) => n + 1), []);
 
   const isParentExec = !isViewOnly && persona.canViewAll && persona.entityRole === 'PARENT';
   const canAccess = useCallback(
@@ -370,37 +390,43 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveMemberId = useCallback(
     (memberId: string) => {
+      // Kept as given and resolved on render: a member who has just signed up
+      // is not in this render's list yet. It used to be dropped, and an active
+      // member was swapped for the persona of their role.
+      setActiveMemberOverrideId(memberId);
       const member = account.members.find((m) => m.id === memberId);
-      if (!member) return;
-      if (member.personaId && member.roleId !== 'view_only' && member.status !== 'waiting') {
-        setPersonaId(member.personaId);
-        return;
-      }
-      setActiveMemberOverrideId(member.id);
+      const scope = member && !isViewOnlyMember(member) ? personaIdForMember(member) : undefined;
+      if (scope) setPersonaIdState(scope);
       try {
-        window.localStorage.setItem(MEMBER_KEY, member.id);
+        window.localStorage.setItem(MEMBER_KEY, memberId);
+        if (scope) window.localStorage.setItem(PERSONA_KEY, scope);
       } catch {
         /* ignore */
       }
     },
-    [account.members, setPersonaId],
+    [account.members],
   );
 
   // Keep the active entity inside the persona's scope.
+  // "Inside scope" also means "still exists": a parent executive may access any
+  // id, so after deleting the active entity the id stayed and half the app kept
+  // filtering by an entity that was gone.
   useEffect(() => {
-    if (!canAccess(activeEntityId) && accessibleEntities[0]) setActiveEntityId(accessibleEntities[0].id);
-  }, [activeEntityId, canAccess, accessibleEntities]);
+    const exists = entities.some((e) => e.id === activeEntityId);
+    if ((!exists || !canAccess(activeEntityId)) && accessibleEntities[0]) setActiveEntityId(accessibleEntities[0].id);
+  }, [activeEntityId, canAccess, accessibleEntities, entities]);
 
   const activeEntity = useMemo(() => entities.find((e) => e.id === activeEntityId) ?? entities[0], [entities, activeEntityId]);
 
   // ── audit ──────────────────────────────────────────────────────────────
   const logAudit = useCallback(
-    (action: string, target: string, details: string) => {
+    (action: string, target: string, details: string, as?: { name: string; role: string }) => {
       const record: AuditLogRecord = {
-        id: `LOG-${Date.now().toString(36).toUpperCase()}`,
+        // The trail is insert-only on the server, so two entries in one millisecond must not share an id.
+        id: `LOG-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
         timestamp: nowWib(),
-        actor: persona.name,
-        role: actor.role,
+        actor: as?.name ?? persona.name,
+        role: as?.role ?? actor.role,
         action,
         target,
         details,
@@ -423,21 +449,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const saveEntity = useCallback(
     (entity: CorporateEntity) => {
+      if (isViewOnly) return denyWrite();
       setEntities((prev) => {
         const exists = prev.some((e) => e.id === entity.id);
         return exists ? prev.map((e) => (e.id === entity.id ? entity : e)) : [...prev, entity];
       });
       void sync({ company: entity });
     },
-    [sync],
+    [sync, isViewOnly, denyWrite],
   );
 
   const deleteEntity = useCallback(
     (id: string) => {
+      if (isViewOnly) return denyWrite();
       setEntities((prev) => prev.filter((e) => e.id !== id));
       void sync({ deleteCompanyId: id });
     },
-    [sync],
+    [sync, isViewOnly, denyWrite],
   );
 
   // ── module state setters (persisted) ───────────────────────────────────
@@ -451,6 +479,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setCalculation = useCallback(
     (entityId: string, next: CalculationState) => {
+      if (isViewOnly) return denyWrite();
       setLedger((prev) => {
         const l = { ...prev, calculations: { ...prev.calculations, [entityId]: next } };
         persistLedger(l);
@@ -459,11 +488,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       // Keep the legacy calculations table in sync for the parent entity.
       if (entityId === PARENT_ID) void sync({ calculations: { fiscalYear: '2026', ...next } });
     },
-    [persistLedger, sync],
+    [persistLedger, sync, isViewOnly, denyWrite],
   );
 
   const setReturn = useCallback(
     (entityId: string, next: TaxReturnState) => {
+      if (isViewOnly) return denyWrite();
       setLedger((prev) => {
         const l = { ...prev, returns: { ...prev.returns, [entityId]: next } };
         persistLedger(l);
@@ -471,29 +501,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
       if (entityId === PARENT_ID) void sync({ taxReturn: next, entityId });
     },
-    [persistLedger, sync],
+    [persistLedger, sync, isViewOnly, denyWrite],
   );
 
   const setPayments = useCallback((next: PaymentLiability[]) => {
+    if (isViewOnly) return denyWrite();
     setPaymentsState(next);
     void sync({ payments: next });
-  }, [sync]);
+  }, [sync, isViewOnly, denyWrite]);
 
   const setCalendar = useCallback((next: CalendarEvent[]) => {
+    if (isViewOnly) return denyWrite();
     setCalendarState(next);
     void sync({ calendarEvents: next });
-  }, [sync]);
+  }, [sync, isViewOnly, denyWrite]);
 
   // ── compliance / account / ownership (debounced persistence) ──────────
   const updateCompliance = useCallback(
     (fn: (s: ComplianceState) => ComplianceState) => {
+      if (isViewOnly) return denyWrite();
       setCompliance((prev) => {
         const next = fn(prev);
         persistKey('compliance', next);
         return next;
       });
     },
-    [persistKey],
+    [persistKey, isViewOnly, denyWrite],
   );
 
   const updateAccount = useCallback(
@@ -509,13 +542,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const updateOwnership = useCallback(
     (fn: (s: OwnershipState) => OwnershipState) => {
+      if (isViewOnly) return denyWrite();
       setOwnership((prev) => {
         const next = fn(prev);
         persistKey('ownership', next);
         return next;
       });
     },
-    [persistKey],
+    [persistKey, isViewOnly, denyWrite],
   );
 
   const engineEntities = useMemo(
@@ -525,8 +559,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { findings, zScoreReady } = useMemo(() => runRiskEngine(compliance.documents, engineEntities), [compliance.documents, engineEntities]);
   const reviewOf = useCallback((id: string) => compliance.reviews[id] ?? { status: 'open' as const, history: [] }, [compliance.reviews]);
 
+  // Cases are derived from documents, so deleting, editing or adding one can
+  // end a case or change what it would correct. The correction such a case put
+  // into the reconciliation is taken back here, for every screen that touches
+  // documents; left behind it overstated taxable income with no case to explain it.
+  const changeDocuments = useCallback(
+    (fn: (docs: WorkspaceDocument[]) => WorkspaceDocument[], also?: (s: ComplianceState) => ComplianceState) => {
+      if (isViewOnly) {
+        denyWrite();
+        return 0;
+      }
+      const lost = correctionsLost(findings, runRiskEngine(fn(compliance.documents), engineEntities).findings);
+      let reversed = 0;
+      for (const entityId of new Set(lost.map((f) => f.entityId))) {
+        const calc = calculationFor(entityId);
+        const res = removeFindingCorrections(calc.items, lost.filter((f) => f.entityId === entityId));
+        if (!res.removed.length) continue;
+        setCalculation(entityId, { ...calc, items: res.items });
+        reversed += res.removed.length;
+      }
+      updateCompliance((s) => ({ ...(also ? also(s) : s), documents: fn(s.documents) }));
+      return reversed;
+    },
+    [isViewOnly, denyWrite, findings, compliance.documents, engineEntities, calculationFor, setCalculation, updateCompliance],
+  );
+
   // ── reset ──────────────────────────────────────────────────────────────
   const resetSampleData = useCallback(async () => {
+    if (isViewOnly) {
+      denyWrite();
+      return false;
+    }
     // Drop queued writes so they cannot overwrite the fresh sample data.
     for (const t of Object.values(timers.current)) window.clearTimeout(t);
     pending.current = {};
@@ -543,7 +606,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return false;
     }
-  }, [applyBootstrap]);
+  }, [applyBootstrap, isViewOnly, denyWrite]);
 
   const value: Workspace = {
     hydrated,
@@ -577,6 +640,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     logAudit,
     compliance,
     updateCompliance,
+    changeDocuments,
     findings,
     zScoreReady,
     reviewOf,
@@ -584,6 +648,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     updateAccount,
     activeMember,
     isViewOnly,
+    deniedWrites,
     setActiveMemberId,
     ownership,
     updateOwnership,

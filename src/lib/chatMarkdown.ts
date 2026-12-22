@@ -171,7 +171,7 @@ export function renderInlines(inlines: InlineToken[], isUser = false): React.Rea
           'strong',
           {
             key: i,
-            className: isUser ? 'font-bold text-white' : 'font-semibold text-slate-900',
+            className: isUser ? 'font-bold text-cream' : 'font-semibold text-ink',
           },
           token.value
         );
@@ -191,8 +191,8 @@ export function renderInlines(inlines: InlineToken[], isUser = false): React.Rea
             key: i,
             className: `font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded font-semibold ${
               isUser
-                ? 'bg-blue-700/60 text-white'
-                : 'bg-slate-100 text-blue-700 border border-slate-200'
+                ? 'bg-brand-800/70 text-cream'
+                : 'bg-subtle text-brand-700 border border-line'
             }`,
           },
           token.value
@@ -204,8 +204,8 @@ export function renderInlines(inlines: InlineToken[], isUser = false): React.Rea
             key: i,
             className: `inline-flex items-center font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-md font-semibold border ${
               isUser
-                ? 'bg-blue-800 text-white border-blue-400/40'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                ? 'bg-brand-800 text-cream border-accent-400/40'
+                : 'bg-brand-50 text-brand-700 border-brand-200'
             }`,
           },
           token.value

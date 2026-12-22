@@ -330,7 +330,7 @@ export function SmartAdvisor({ onOpenRecon }: { onOpenRecon?: () => void }) {
       const reviews = { ...s.reviews };
       for (const af of appliedFindings) {
         const cur = reviews[af.id];
-        if (cur && cur.status === 'confirmed' && !cur.correctionApplied) {
+        if (cur && cur.status === 'confirmed') {
           reviews[af.id] = markCorrectionApplied(cur, ws.actor, af.detail);
         }
       }

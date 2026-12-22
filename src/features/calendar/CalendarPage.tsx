@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Bell, BellOff, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Download, List, Plus, RotateCcw } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { dateShort, daysUntil, relativeDays } from '@/lib/format';
+import { dateShort, daysUntil, relativeDays, todayIso } from '@/lib/format';
 import { eventStatus } from '@/lib/schedule';
 import { generateStatutoryDeadlines } from '@/lib/statutoryCalendar';
 import { downloadFile } from '@/lib/download';
@@ -311,7 +311,7 @@ function StatutoryGeneratorDialog({ open, onClose }: { open: boolean; onClose: (
 function AddEventDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ws = useWorkspace();
   const ui = useUi();
-  const [f, setF] = useState({ entityId: ws.activeEntityId, title: '', taxType: '', dueDate: new Date().toISOString().slice(0, 10), assignee: ws.persona.name, regulationBasis: '', description: '' });
+  const [f, setF] = useState({ entityId: ws.activeEntityId, title: '', taxType: '', dueDate: todayIso(), assignee: ws.persona.name, regulationBasis: '', description: '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
   const ent = ws.entityById(f.entityId);
   return (

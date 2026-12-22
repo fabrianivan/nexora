@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dbGetAllUnifiedData } from '@/lib/database';
 import { ensureDatabaseSeeded } from '@/lib/seedDatabase';
+import { failure } from '@/lib/server/guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,12 +12,6 @@ export async function GET() {
     const data = await dbGetAllUnifiedData();
     return NextResponse.json(data);
   } catch (err: unknown) {
-    return NextResponse.json(
-      {
-        error: 'Failed to load database state',
-        details: err instanceof Error ? err.message : String(err),
-      },
-      { status: 500 }
-    );
+    return failure('Failed to load database state', err);
   }
 }

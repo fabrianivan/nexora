@@ -107,6 +107,27 @@ export function NotFoundView() {
   return isPublic ? <PublicFrame>{block}</PublicFrame> : block;
 }
 
+/**
+ * Shown in place of every module but the group summary while a member has no
+ * role. The waiting page promises exactly this; the modules used to open anyway.
+ */
+export function RolePendingView() {
+  return (
+    <ErrorState
+      kind="403"
+      title="Modul ini terbuka setelah peran Anda ditetapkan."
+      description="Akun Anda masih menunggu peran dari pemilik ruang kerja. Sampai saat itu hanya Ringkasan grup yang dapat dibuka, dan tidak ada data yang dapat diubah."
+      actions={
+        <>
+          <ButtonLink href="/overview" variant="primary" size="lg">Ke Ringkasan</ButtonLink>
+          <ButtonLink href="/waiting" variant="secondary" size="lg">Lihat status akses</ButtonLink>
+        </>
+      }
+      footnote="Pemilik ruang kerja menetapkan peran di Tim & peran. Anda mendapat email begitu peran ditetapkan."
+    />
+  );
+}
+
 export function ForbiddenView() {
   return (
     <ErrorState

@@ -90,17 +90,17 @@ export function Evidence({ finding }: { finding: RiskFinding }) {
   const bd = finding.scoreBreakdown;
   return (
     <div className="space-y-6">
-      <section>
+      <section className="@container">
         <h3 className="font-serif text-[18px] text-ink">Mengapa ditandai</h3>
         <p className="mt-1 text-[13px] text-ink-2 leading-relaxed">{finding.explanation}</p>
-        <dl className="mt-3 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line border-y border-line">
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 border-y border-line divide-line @min-[460px]:grid-cols-4 @min-[460px]:gap-x-0 @min-[460px]:divide-x">
           {[
             { label: 'Bobot aturan', value: `${bd.ruleScore}/100` },
             { label: 'Sinyal nilai / stat', value: `${bd.statScore}/100` },
             { label: 'Dampak fiskal', value: `${bd.contextScore}/100` },
             { label: 'Keyakinan field', value: `${Math.round(bd.confidence * 100)}%` },
           ].map((item) => (
-            <div key={item.label} className="py-2 sm:px-3 sm:first:pl-0">
+            <div key={item.label} className="py-2 border-line [&:nth-child(n+3)]:border-t @min-[460px]:px-3 @min-[460px]:first:pl-0 @min-[460px]:[&:nth-child(n+3)]:border-t-0">
               <dt className="eyebrow !text-[10px]">{item.label}</dt>
               <dd className="mt-0.5 text-[13px] font-medium text-ink num">{item.value}</dd>
             </div>

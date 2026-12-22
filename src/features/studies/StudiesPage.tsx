@@ -57,11 +57,12 @@ function TreatySim() {
         <TextField label="Pembayaran bruto (mata uang sumber)" type="number" min={0} value={gross} onChange={(e) => setGross(Number(e.target.value) || 0)} />
         <Switch checked={docs} onChange={setDocs} label="Dokumen residensi valid (DGT / COR / W-8BEN-E)" />
       </div>
-      <div className="space-y-3">
-        <div className="grid grid-cols-3 gap-3">
+      <div className="@container space-y-3">
+        {/* The saving is a full currency amount: it gets a row of its own until the column can seat three. */}
+        <div className="grid grid-cols-2 gap-3 @min-[620px]:grid-cols-3">
           <div className="rounded-lg border border-line px-3.5 py-3"><div className="eyebrow !text-[10px]">Tarif domestik</div><div className="mt-1 figure text-[24px] leading-tight text-ink">{pct(domestic, 0)}</div></div>
           <div className="rounded-lg border border-line px-3.5 py-3"><div className="eyebrow !text-[10px]">Tarif diterapkan</div><div className="mt-1 figure text-[24px] leading-tight text-ink">{pct(applied, 0)}</div></div>
-          <div className="rounded-lg border border-success-100 bg-success-50 px-3.5 py-3"><div className="eyebrow !text-[10px] !text-success-700">Penghematan</div><div className="mt-1 figure text-[24px] leading-tight text-success-700">{money(saving, source)}</div></div>
+          <div className="col-span-2 rounded-lg border border-success-100 bg-success-50 px-3.5 py-3 @min-[620px]:col-span-1"><div className="eyebrow !text-[10px] !text-success-700">Penghematan</div><div className="mt-1 figure text-[24px] leading-tight text-success-700 [overflow-wrap:anywhere]">{money(saving, source)}</div></div>
         </div>
         <div className="rounded-lg bg-subtle border border-line px-4 py-3 text-[13px] space-y-1">
           <div className="flex justify-between"><span className="text-ink-3">Pajak dipotong</span><span className="text-ink font-medium num">{money(gross * applied, source)}</span></div>

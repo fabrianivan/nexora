@@ -127,7 +127,10 @@ function ExecutiveSummary({ onOpenAudit }: { onOpenAudit: () => void }) {
                     <tbody>
                       {findings.map((f) => (
                         <TR key={f.id} onClick={() => router.push(`/cases?f=${encodeURIComponent(f.id)}`)}>
-                          <TD className="text-ink">{f.ruleName}<div className="text-xs text-ink-3 truncate max-w-[360px]">{f.evidence.split('\n')[0]}</div></TD>
+                          <TD className="text-ink">
+                            <div className="font-medium">{f.ruleName}</div>
+                            <div className="text-xs text-ink-3 truncate max-w-[220px]">{f.evidence.split('\n')[0]}</div>
+                          </TD>
                           <TD><SeverityBadge severity={f.severity} /></TD>
                           <TD align="right">{f.amountAtRisk ? money(f.amountAtRisk, country) : '—'}</TD>
                           <TD><ReviewBadge status={ws.reviewOf(f.id).status} /></TD>

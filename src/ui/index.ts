@@ -12,3 +12,4 @@ export * from './band';
 export * from './charts';
 export * from './menu';
 export * from './mounted';
+export * from './brand';

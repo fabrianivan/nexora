@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { useWorkspace } from '@/state/workspace';
-import { isUnresolved } from '@/lib/compliance';
+import { isCorrectionPending, isUnresolved } from '@/lib/compliance';
 import { paymentStatus } from '@/lib/schedule';
 import { CYCLE } from './nav';
 
@@ -18,6 +18,10 @@ export interface StepStatus {
 export function useCycleStatus(): Record<string, StepStatus> {
   const ws = useWorkspace();
   return useMemo(() => {
+    // A member without a role has no entity in scope: no counts of an entity they cannot open.
+    if (ws.isViewOnly) {
+      return Object.fromEntries(CYCLE.map((c) => [c.href, { done: false, hint: 'Terbuka setelah peran Anda ditetapkan' } satisfies StepStatus]));
+    }
     const id = ws.activeEntityId;
     const docs = ws.compliance.documents.filter((d) => d.doc.entityId === id);
     const pendingDocs = docs.filter((d) => d.status !== 'verified').length;
@@ -25,10 +29,8 @@ export function useCycleStatus(): Record<string, StepStatus> {
     const unresolved = findings.filter((f) => isUnresolved(ws.reviewOf(f.id).status));
     const critical = unresolved.filter((f) => f.severity === 'critical').length;
     const proposed = findings.filter((f) => ws.reviewOf(f.id).status === 'proposed').length;
-    const pendingCorrections = findings.filter((f) => {
-      const r = ws.reviewOf(f.id);
-      return r.status === 'confirmed' && f.correction && !r.correctionApplied;
-    }).length;
+    const reconItems = ws.calculationFor(id).items;
+    const pendingCorrections = findings.filter((f) => isCorrectionPending(f, ws.reviewOf(f.id), reconItems)).length;
     const unpaid = ws.payments.filter((p) => p.entityId === id && p.status !== 'Dibayar');
     const overdue = unpaid.filter((p) => paymentStatus(p) === 'Terlambat').length;
     const ret = ws.returnFor(id).returnStatus;

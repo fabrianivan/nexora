@@ -18,6 +18,7 @@ import {
   BandLead,
   Button,
   Callout,
+  Card,
   ColumnChart,
   ComplianceRing,
   Meter,
@@ -142,7 +143,12 @@ export function OverviewPage() {
         description={ws.isParentExec ? `${lede}.${startWith}` : `Ringkasan untuk entitas dalam cakupan akses Anda: ${lede}.`}
         actions={
           <>
-            <Button variant="ghost" icon={<Sparkles className="text-brand-600" />} onClick={() => ui.askCopilot('Ringkas risiko pajak terbesar grup kami minggu ini dan langkah yang harus diprioritaskan.')}>
+            <Button
+              variant="secondary"
+              size="lg"
+              icon={<Sparkles className="text-accent-600" />}
+              onClick={() => ui.askCopilot('Ringkas risiko pajak terbesar grup kami minggu ini dan langkah yang harus diprioritaskan.')}
+            >
               Ringkas dengan Copilot
             </Button>
             <Button variant="primary" size="lg" iconRight={<ArrowRight />} onClick={() => router.push(headline.href)}>
@@ -175,124 +181,137 @@ export function OverviewPage() {
         <CycleRibbon />
       </Section>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-x-12 gap-y-12">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-x-8 gap-y-10">
         <Section title="Perlu keputusan Anda" description="Diurutkan dari dampak terbesar.">
-          {actions.length === 0 ? (
-            <p className="flex items-center gap-2 text-[14px] text-success-700">
-              <Check className="size-4" /> Tidak ada tindakan mendesak. Siklus berjalan lancar.
-            </p>
-          ) : (
-            <ol className="divide-y divide-line">
-              {actions.slice(0, 4).map((a, i) => (
-                <li key={a.key} className="flex items-start gap-4 py-4 first:pt-1">
-                  <span className="figure text-[22px] leading-7 text-ink-4 w-6 shrink-0">{i + 1}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className={cn('eyebrow !text-[10.5px]', a.tone === 'danger' ? '!text-danger-600' : a.tone === 'warning' ? '!text-warning-700' : '!text-brand-600')}>{a.kind}</div>
-                    <div className="mt-0.5 text-[15px] font-medium text-ink">{a.title}</div>
-                    <div className="mt-0.5 text-[13px] text-ink-3 line-clamp-2">{a.body}</div>
-                  </div>
-                  <ActionLink href={a.href} className="mt-5 shrink-0" iconRight={<ArrowRight />}>
-                    {a.cta}
-                  </ActionLink>
-                </li>
-              ))}
-            </ol>
-          )}
+          <Card className="overflow-hidden">
+            {actions.length === 0 ? (
+              <p className="flex items-center gap-2 px-5 py-5 text-[14px] text-success-700">
+                <Check className="size-4" /> Tidak ada tindakan mendesak. Siklus berjalan lancar.
+              </p>
+            ) : (
+              <ol className="divide-y divide-line">
+                {actions.slice(0, 4).map((a, i) => (
+                  <li key={a.key} className="flex items-start gap-4 px-5 py-4 hover:bg-cream/40 transition-colors">
+                    <span className="figure text-[22px] leading-7 text-accent-700/80 w-6 shrink-0">{i + 1}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={a.tone}>{a.kind}</Badge>
+                      </div>
+                      <div className="mt-1.5 text-[15px] font-medium text-ink">{a.title}</div>
+                      <div className="mt-0.5 text-[13px] text-ink-3 line-clamp-2">{a.body}</div>
+                    </div>
+                    <ActionLink href={a.href} className="mt-5 shrink-0" iconRight={<ArrowRight />}>
+                      {a.cta}
+                    </ActionLink>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
         </Section>
 
         <Section title="Tenggat terdekat" actions={<ActionLink href="/calendar">Kalender</ActionLink>}>
-          <ul className="divide-y divide-line">
-            {upcoming.map((e) => {
-              const d = daysUntil(e.dueDate);
-              const late = d < 0;
-              const [day, month] = dateShort(e.dueDate).split(' ');
-              return (
-                <li key={e.id} className="flex items-center gap-4 py-3 first:pt-1">
-                  <div className="w-10 shrink-0 text-center">
-                    <div className={cn('figure text-[24px] leading-none', late ? 'text-danger-600' : 'text-ink')}>{day}</div>
-                    <div className={cn('eyebrow !text-[9.5px] mt-0.5', late && '!text-danger-600')}>{month}</div>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] text-ink truncate">{e.title}</div>
-                    <div className={cn('text-xs', late ? 'text-danger-600' : 'text-ink-3')}>
-                      {ws.entityById(e.entityId)?.flag} {relativeDays(e.dueDate)}
+          <Card className="overflow-hidden">
+            <ul className="divide-y divide-line">
+              {upcoming.map((e) => {
+                const d = daysUntil(e.dueDate);
+                const late = d < 0;
+                const [day, month] = dateShort(e.dueDate).split(' ');
+                return (
+                  <li key={e.id} className="flex items-center gap-3.5 px-5 py-3.5 hover:bg-cream/35 transition-colors">
+                    <div
+                      className={cn(
+                        'w-11 shrink-0 rounded-lg border py-1 text-center',
+                        late ? 'border-danger-100 bg-danger-50' : 'border-line bg-cream/65',
+                      )}
+                    >
+                      <div className={cn('figure text-[20px] leading-none', late ? 'text-danger-600' : 'text-brand-700')}>{day}</div>
+                      <div className={cn('eyebrow !text-[9px] mt-0.5', late ? '!text-danger-600' : '!text-ink-3')}>{month}</div>
                     </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-medium text-ink truncate">{e.title}</div>
+                      <div className={cn('text-xs mt-0.5', late ? 'text-danger-600 font-medium' : 'text-ink-3')}>
+                        {ws.entityById(e.entityId)?.flag} {relativeDays(e.dueDate)}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
         </Section>
       </div>
 
       <Section title="Entitas grup" description="Skor kepatuhan: 100 berarti tidak ada kasus terbuka." actions={<ActionLink href="/entities">Semua entitas</ActionLink>}>
-        <Table flush>
-          <THead>
-            <tr>
-              <TH>Entitas</TH>
-              <TH>Skor kepatuhan</TH>
-              <TH align="right">Kasus terbuka</TH>
-              <TH align="right">Belum disetor</TH>
-              <TH>Tenggat berikutnya</TH>
-            </tr>
-          </THead>
-          <tbody>
-            {ws.accessibleEntities.map((e) => {
-              const ef = findings.filter((f) => f.entityId === e.id);
-              const open = ef.filter((f) => isUnresolved(ws.reviewOf(f.id).status));
-              const worst = open[0];
-              const score = entityRiskScore(ef, ws.compliance.reviews);
-              const b = riskBand(score);
-              const owed = ws.payments.filter((p) => p.entityId === e.id && p.status !== 'Dibayar').reduce((s, p) => s + p.amount, 0);
-              const next = ws.calendar.filter((c) => c.entityId === e.id && c.status !== 'Completed').sort((a, z) => a.dueDate.localeCompare(z.dueDate))[0];
-              return (
-                <TR
-                  key={e.id}
-                  selected={e.id === ws.activeEntityId}
-                  onClick={() => {
-                    ws.selectEntity(e.id);
-                    router.push(`/entities/${e.id}`);
-                  }}
-                >
-                  <TD>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xl leading-none">{e.flag}</span>
-                      <div className="min-w-0">
-                        <div className="text-ink font-medium truncate">{e.legalName}</div>
-                        <div className="text-xs text-ink-3">{e.parentCompanyId ? `Anak usaha · ${e.ownershipByParent}%` : 'Induk grup (UPE)'}</div>
-                      </div>
-                    </div>
-                  </TD>
-                  <TD className="min-w-[160px]">
-                    <div className="flex items-center gap-3">
-                      <span className="figure w-8 text-[20px] text-ink">{score}</span>
-                      <Meter value={score} tone={b.tone === 'rose' ? 'danger' : b.tone === 'amber' ? 'warning' : 'success'} className="w-20" label={`Skor ${score}`} />
-                    </div>
-                  </TD>
-                  <TD align="right">
-                    <div className="flex items-center justify-end gap-2">
-                      {worst && <SeverityBadge severity={worst.severity} />}
-                      <span className="text-ink font-medium">{open.length}</span>
-                    </div>
-                  </TD>
-                  <TD align="right" className="text-ink">{owed ? money(owed, e.countryCode) : <span className="text-ink-4">—</span>}</TD>
-                  <TD>
-                    {next ? (
-                      <div className="min-w-0">
-                        <div className="text-ink truncate max-w-[240px]">{next.title}</div>
-                        <div className={cn('text-xs', daysUntil(next.dueDate) < 0 ? 'text-danger-600' : 'text-ink-3')}>
-                          {dateShort(next.dueDate)} · {relativeDays(next.dueDate)}
+        <Card className="overflow-hidden">
+          <Table>
+            <THead>
+              <tr>
+                <TH>Entitas</TH>
+                <TH>Skor kepatuhan</TH>
+                <TH align="right">Kasus terbuka</TH>
+                <TH align="right">Belum disetor</TH>
+                <TH>Tenggat berikutnya</TH>
+              </tr>
+            </THead>
+            <tbody>
+              {ws.accessibleEntities.map((e) => {
+                const ef = findings.filter((f) => f.entityId === e.id);
+                const open = ef.filter((f) => isUnresolved(ws.reviewOf(f.id).status));
+                const worst = open[0];
+                const score = entityRiskScore(ef, ws.compliance.reviews);
+                const b = riskBand(score);
+                const owed = ws.payments.filter((p) => p.entityId === e.id && p.status !== 'Dibayar').reduce((s, p) => s + p.amount, 0);
+                const next = ws.calendar.filter((c) => c.entityId === e.id && c.status !== 'Completed').sort((a, z) => a.dueDate.localeCompare(z.dueDate))[0];
+                return (
+                  <TR
+                    key={e.id}
+                    selected={e.id === ws.activeEntityId}
+                    onClick={() => {
+                      ws.selectEntity(e.id);
+                      router.push(`/entities/${e.id}`);
+                    }}
+                  >
+                    <TD>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xl leading-none">{e.flag}</span>
+                        <div className="min-w-0">
+                          <div className="text-ink font-medium truncate">{e.legalName}</div>
+                          <div className="text-xs text-ink-3">{e.parentCompanyId ? `Anak usaha · ${e.ownershipByParent}%` : 'Induk grup (UPE)'}</div>
                         </div>
                       </div>
-                    ) : (
-                      <span className="text-ink-4">—</span>
-                    )}
-                  </TD>
-                </TR>
-              );
-            })}
-          </tbody>
-        </Table>
+                    </TD>
+                    <TD className="min-w-[160px]">
+                      <div className="flex items-center gap-3">
+                        <span className="figure w-8 text-[20px] text-ink">{score}</span>
+                        <Meter value={score} tone={b.tone === 'rose' ? 'danger' : b.tone === 'amber' ? 'warning' : 'success'} className="w-20" label={`Skor ${score}`} />
+                      </div>
+                    </TD>
+                    <TD align="right">
+                      <div className="flex items-center justify-end gap-2">
+                        {worst && <SeverityBadge severity={worst.severity} />}
+                        <span className="text-ink font-medium">{open.length}</span>
+                      </div>
+                    </TD>
+                    <TD align="right" className="text-ink">{owed ? money(owed, e.countryCode) : <span className="text-ink-4">—</span>}</TD>
+                    <TD>
+                      {next ? (
+                        <div className="min-w-0">
+                          <div className="text-ink truncate max-w-[240px]">{next.title}</div>
+                          <div className={cn('text-xs', daysUntil(next.dueDate) < 0 ? 'text-danger-600' : 'text-ink-3')}>
+                            {dateShort(next.dueDate)} · {relativeDays(next.dueDate)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-ink-4">—</span>
+                      )}
+                    </TD>
+                  </TR>
+                );
+              })}
+            </tbody>
+          </Table>
+        </Card>
       </Section>
 
       <Section
@@ -304,39 +323,41 @@ export function OverviewPage() {
           ) : undefined
         }
       >
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-x-12 gap-y-8 items-start">
-          <ColumnChart
-            title={`${cfg.indirectTaxName} keluaran dan masukan per bulan`}
-            categories={metrics.map((m) => shortMonth(m.month))}
-            series={[
-              { name: 'Keluaran', color: SERIES[0], values: metrics.map((m) => m.ppnKeluaran) },
-              { name: 'Masukan', color: SERIES[1], values: metrics.map((m) => m.ppnMasukan) },
-            ]}
-            format={(v) => moneyCompact(v, ws.country)}
-          />
-          {(() => {
-            const last = metrics[metrics.length - 1];
-            const net = last.ppnKeluaran - last.ppnMasukan;
-            return (
-              <dl className="divide-y divide-line border-t border-line">
-                {[
-                  { label: `Keluaran ${shortMonth(last.month)}`, value: moneyCompact(last.ppnKeluaran, ws.country) },
-                  { label: `Masukan ${shortMonth(last.month)}`, value: moneyCompact(last.ppnMasukan, ws.country) },
-                  { label: net >= 0 ? 'Kurang bayar (sebelum blokir)' : 'Lebih bayar', value: moneyCompact(Math.abs(net), ws.country) },
-                ].map((x) => (
-                  <div key={x.label} className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-[13px] text-ink-3">{x.label}</dt>
-                    <dd className="figure text-[24px] text-ink">{x.value}</dd>
+        <Card className="p-5 sm:p-6">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-x-10 gap-y-8 items-start">
+            <ColumnChart
+              title={`${cfg.indirectTaxName} keluaran dan masukan per bulan`}
+              categories={metrics.map((m) => shortMonth(m.month))}
+              series={[
+                { name: 'Keluaran', color: SERIES[0], values: metrics.map((m) => m.ppnKeluaran) },
+                { name: 'Masukan', color: SERIES[1], values: metrics.map((m) => m.ppnMasukan) },
+              ]}
+              format={(v) => moneyCompact(v, ws.country)}
+            />
+            {(() => {
+              const last = metrics[metrics.length - 1];
+              const net = last.ppnKeluaran - last.ppnMasukan;
+              return (
+                <dl className="divide-y divide-line border-t border-line lg:border-t-0 lg:border-l lg:pl-8">
+                  {[
+                    { label: `Keluaran ${shortMonth(last.month)}`, value: moneyCompact(last.ppnKeluaran, ws.country) },
+                    { label: `Masukan ${shortMonth(last.month)}`, value: moneyCompact(last.ppnMasukan, ws.country) },
+                    { label: net >= 0 ? 'Kurang bayar (sebelum blokir)' : 'Lebih bayar', value: moneyCompact(Math.abs(net), ws.country) },
+                  ].map((x) => (
+                    <div key={x.label} className="flex items-baseline justify-between gap-4 py-3 first:pt-0">
+                      <dt className="text-[13px] text-ink-3">{x.label}</dt>
+                      <dd className="figure text-[24px] text-brand-700">{x.value}</dd>
+                    </div>
+                  ))}
+                  <div className="pt-3 text-[13px] text-ink-2">
+                    Masukan yang terkait kasus terbuka diblokir di halaman Rekonsiliasi sampai kasusnya diputuskan.{' '}
+                    <Link href="/calculation" className="text-brand-700 hover:text-brand-900 font-medium underline underline-offset-2">Buka rekap PPN</Link>
                   </div>
-                ))}
-                <div className="py-3 text-[13px] text-ink-2">
-                  Masukan yang terkait kasus terbuka diblokir di halaman Rekonsiliasi sampai kasusnya diputuskan.{' '}
-                  <Link href="/calculation" className="text-brand-700 hover:text-brand-900 font-medium">Buka rekap PPN</Link>
-                </div>
-              </dl>
-            );
-          })()}
-        </div>
+                </dl>
+              );
+            })()}
+          </div>
+        </Card>
       </Section>
 
       <p className="text-xs text-ink-4">{FX_NOTE}. Total grup dikonversi ke Rupiah hanya untuk agregasi.</p>

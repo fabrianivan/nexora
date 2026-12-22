@@ -24,7 +24,10 @@ export function WaitingPage() {
             <Logo />
           </Link>
           <div className="flex items-center gap-3">
-            <Badge tone="neutral" dot>{ws.account.workspaceConfig.groupName}</Badge>
+            {/* The group name is repeated in the eyebrow below; on a phone it pushed this row past the screen. */}
+            <span className="hidden sm:inline-flex">
+              <Badge tone="neutral" dot>{ws.account.workspaceConfig.groupName}</Badge>
+            </span>
             <Link href="/sign-in" className="text-[13px] font-medium text-ink-2 hover:text-ink">
               Ganti akun
             </Link>

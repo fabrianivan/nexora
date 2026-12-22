@@ -189,7 +189,6 @@ export function generateStatutoryDeadlines(
 
   const created: CalendarEvent[] = [];
   let skippedExisting = 0;
-  let seq = 0;
 
   for (const c of candidates) {
     const key = `${c.entityId}|${c.dueDate}|${c.taxType.toLowerCase()}`;
@@ -198,10 +197,13 @@ export function generateStatutoryDeadlines(
       continue;
     }
     existingKeys.add(key);
-    seq += 1;
+    // The id mirrors the dedupe key. It used to be country + a running number,
+    // so two entities in one country produced the same 25 ids and the second
+    // set overwrote the first when saved.
+    const slug = c.taxType.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     created.push({
       ...c,
-      id: `EVT-STAT-${entity.countryCode}-${year}-${String(seq).padStart(2, '0')}-${c.dueDate.replace(/-/g, '')}`,
+      id: `EVT-STAT-${entity.id}-${c.dueDate.replace(/-/g, '')}-${slug}`,
     });
   }
 

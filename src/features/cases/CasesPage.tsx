@@ -6,12 +6,15 @@ import { CheckCheck, Download, FileSearch, FileText, History, ListChecks, Messag
 import {
   RULES,
   applyCorrectionToItems,
+  newCorrectionLine,
   canApprove,
   decide,
   groupRiskScore,
+  isCorrectionPending,
   isCorrectionReflected,
   isUnresolved,
   markCorrectionApplied,
+  removeFindingCorrections,
   riskBand,
   type RiskFinding,
 } from '@/lib/compliance';
@@ -147,7 +150,9 @@ export function CasesPage() {
   const [scope, setScope] = useState<Scope>(ws.isParentExec ? 'group' : 'entity');
   const ids = useScopedIds(scope);
   const paramId = params.get('f');
-  const [tab, setTab] = useState<StatusTab>((params.get('tab') as StatusTab) || 'todo');
+  // A stale or hand-edited ?tab= used to index a group that does not exist and crash the page.
+  const tabParam = params.get('tab');
+  const [tab, setTab] = useState<StatusTab>(tabParam === 'proposed' || tabParam === 'done' ? tabParam : 'todo');
   const [selectedId, setSelectedId] = useState<string | null>(paramId);
   const [rule, setRule] = useState('all');
   const [q, setQ] = useState('');
@@ -196,10 +201,8 @@ export function CasesPage() {
   const proposedCount = all.filter((f) => ws.reviewOf(f.id).status === 'proposed').length;
   const critical = open.filter((f) => f.severity === 'critical').length;
   const exposure = open.reduce((s, f) => s + toIdr(f.amountAtRisk, f.country), 0);
-  const pendingCorrectionList = all.filter((f) => {
-    const r = ws.reviewOf(f.id);
-    return r.status === 'confirmed' && f.correction && !r.correctionApplied;
-  });
+  const correctionPending = (f: RiskFinding) => isCorrectionPending(f, ws.reviewOf(f.id), ws.calculationFor(f.entityId).items);
+  const pendingCorrectionList = all.filter(correctionPending);
   const pendingCorrections = pendingCorrectionList.length;
   const uninvestigatedOpen = open.filter((f) => !ws.compliance.investigations?.[f.id]);
   const approvableList = all.filter((f) => canApprove(ws.reviewOf(f.id), ws.actor).ok);
@@ -248,9 +251,19 @@ export function CasesPage() {
     for (const f of approvableList) {
       updates[f.id] = decide(ws.reviewOf(f.id), ws.actor, true, 'Disetujui melalui tinjauan batch checker.');
     }
+    // A case ruled safe must not keep its correction in the reconciliation.
+    const dismissed = approvableList.filter((f) => updates[f.id].status === 'dismissed');
+    let reversed = 0;
+    for (const entId of new Set(dismissed.map((f) => f.entityId))) {
+      const calc = ws.calculationFor(entId);
+      const res = removeFindingCorrections(calc.items, dismissed.filter((f) => f.entityId === entId));
+      if (!res.removed.length) continue;
+      ws.setCalculation(entId, { ...calc, items: res.items });
+      reversed += res.removed.length;
+    }
     ws.updateCompliance((s) => ({ ...s, reviews: { ...s.reviews, ...updates } }));
-    ws.logAudit('BATCH_APPROVE_FINDINGS', `${approvableList.length} usulan kasus`, `Checker ${ws.persona.name} menyetujui ${approvableList.length} usulan maker.`);
-    ui.toast(`${approvableList.length} usulan disetujui oleh checker.`);
+    ws.logAudit('BATCH_APPROVE_FINDINGS', `${approvableList.length} usulan kasus`, `Checker ${ws.persona.name} menyetujui ${approvableList.length} usulan maker.${reversed ? ` ${reversed} koreksi fiskal dari kasus yang dinyatakan aman dikeluarkan dari rekonsiliasi.` : ''}`);
+    ui.toast(`${approvableList.length} usulan disetujui oleh checker.${reversed ? ` ${reversed} koreksi fiskal dikeluarkan dari rekonsiliasi.` : ''}`);
   };
 
   const applyAllConfirmedCorrections = () => {
@@ -274,21 +287,8 @@ export function CasesPage() {
             items = res.items;
             mutated = mutated || res.changed;
           } else {
-            items = [
-              ...items,
-              {
-                id: `REC-${Date.now().toString(36).toUpperCase()}-${f.id.slice(0, 4)}`,
-                accountCode: f.correction.accountCode,
-                accountName: f.correction.accountName,
-                group: 'BEBAN_USAHA',
-                commercialAmount: f.correction.amount,
-                positiveCorrection: f.correction.amount,
-                negativeCorrection: 0,
-                fiscalAmount: 0,
-                correctionReason: `${f.ruleName} ${marker}`,
-                legalBasis: f.correction.basis,
-              },
-            ];
+            // items.length keeps ids apart within one batch (two TBTS cases used to share one id).
+            items = [...items, newCorrectionLine(`REC-${Date.now().toString(36).toUpperCase()}-${items.length}`, f.correction, marker, f.ruleName)];
             mutated = true;
           }
         }
@@ -438,7 +438,6 @@ export function CasesPage() {
             <ul className="divide-y divide-line max-h-[72vh] overflow-y-auto" role="listbox" aria-label="Daftar kasus">
               {list.map((f) => {
                 const active = selected?.id === f.id;
-                const r = ws.reviewOf(f.id);
                 const investigated = Boolean(ws.compliance.investigations?.[f.id]);
                 return (
                   <li key={f.id}>
@@ -447,7 +446,10 @@ export function CasesPage() {
                       role="option"
                       aria-selected={active}
                       onClick={() => select(f.id)}
-                      className={cn('w-full text-left px-4 py-3.5 cursor-pointer transition border-l-2', active ? 'bg-mark-soft/70 border-ink' : 'border-transparent hover:bg-subtle')}
+                      className={cn(
+                        'w-full text-left px-4 py-3.5 cursor-pointer transition border-l-[3px]',
+                        active ? 'bg-cream/90 border-accent-600' : 'border-transparent hover:bg-subtle/70',
+                      )}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-medium text-ink truncate">{f.ruleName}</span>
@@ -459,7 +461,7 @@ export function CasesPage() {
                           <EntityName id={f.entityId} short />
                           {investigated && <Sparkles className="size-3 text-brand-600 shrink-0" aria-label="Sudah diinvestigasi" />}
                         </span>
-                        {r.status === 'confirmed' && f.correction && !r.correctionApplied ? (
+                        {correctionPending(f) ? (
                           <Badge tone="brand">Koreksi belum diterapkan</Badge>
                         ) : (
                           <span className="text-ink-2 num">{f.amountAtRisk ? money(f.amountAtRisk, f.country) : '—'}</span>

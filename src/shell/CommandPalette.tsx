@@ -136,10 +136,7 @@ export function CommandPalette() {
         label: 'Muat ulang data contoh',
         hint: 'Reset database ke dataset demo',
         icon: <RotateCcw />,
-        run: async () => {
-          const ok = await ws.resetSampleData();
-          ui.toast(ok ? 'Data contoh dimuat ulang.' : 'Gagal mereset database.', ok ? 'success' : 'danger');
-        },
+        run: () => ui.setResetOpen(true),
       },
     );
     return list;

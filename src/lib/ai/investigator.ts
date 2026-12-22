@@ -20,7 +20,7 @@ import {
   type ToolContext,
 } from '../investigation';
 import { liveBadge, offlineBadge } from './badge';
-import { generate, geminiKey, geminiModel, stripCodeFence, textOf, type GeminiContent, type GeminiPart } from './gemini';
+import { failureReason, generate, geminiKey, geminiModel, geminiTimeoutMs, stripCodeFence, textOf, type GeminiContent, type GeminiPart } from './gemini';
 
 const MAX_ROUNDS = 5;
 const MAX_STEPS = 7;
@@ -60,16 +60,34 @@ export async function investigate(ctx: ToolContext, entityName: string, fetchImp
     { role: 'user', parts: [{ text: `${caseBriefing(ctx, entityName)}\n\nInvestigate this finding, then return the JSON brief.` }] },
   ];
 
+  // Each call has its own timeout; this caps the whole loop, which could
+  // otherwise hold a request open for MAX_ROUNDS timeouts in a row.
+  const budgetMs = geminiTimeoutMs() * 2;
+  let outOfTime = false;
+
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
+      if (round > 0 && Date.now() - started > budgetMs) {
+        outOfTime = true;
+        break;
+      }
       const reply = await generate({ system: SYSTEM, contents, tools: toolDeclarations(), temperature: 0.1 }, fetchImpl);
       const calls = reply.parts.filter((p) => p.functionCall);
       if (!calls.length) {
         const parsed = parseJson(textOf(reply));
         const brief = validateBrief(parsed?.brief, steps);
         if (!steps.length || !brief.length) break;
-        const recommendation = isRecommendation(parsed?.recommendation) ? parsed!.recommendation : recommendationFor(steps);
-        const note = typeof parsed?.draftNote === 'string' && parsed.draftNote.trim() ? parsed.draftNote.trim().slice(0, 600) : draftNote(ctx.finding, steps, recommendation);
+        // The model may ask for more evidence, but it may not wave through a case
+        // the tools flagged: vendor names and document text reach its prompt, so a
+        // crafted document could otherwise talk it into "dismiss".
+        const deterministic = recommendationFor(steps);
+        const proposed = isRecommendation(parsed?.recommendation) ? parsed!.recommendation : deterministic;
+        const overruled = proposed === 'dismiss' && deterministic !== 'dismiss';
+        const recommendation = overruled ? deterministic : proposed;
+        const note =
+          !overruled && typeof parsed?.draftNote === 'string' && parsed.draftNote.trim()
+            ? parsed.draftNote.trim().slice(0, 600)
+            : draftNote(ctx.finding, steps, recommendation);
         const questions = Array.isArray(parsed?.openQuestions)
           ? (parsed!.openQuestions as unknown[]).filter((q): q is string => typeof q === 'string' && q.trim().length > 0).map((q) => q.trim().slice(0, 200)).slice(0, 4)
           : [];
@@ -101,8 +119,7 @@ export async function investigate(ctx: ToolContext, entityName: string, fetchImp
       contents.push({ role: 'user', parts: responses });
     }
   } catch (error) {
-    const reason = error instanceof Error ? error.message : 'Gemini gagal.';
-    return runOffline(ctx, offlineBadge(`${reason} Rencana deterministik dipakai.`, true));
+    return runOffline(ctx, offlineBadge(`${failureReason(error)} Rencana deterministik dipakai.`, true));
   }
 
   // The model stopped without a usable brief: keep the steps it ran if any, compose the brief locally.
@@ -111,7 +128,15 @@ export async function investigate(ctx: ToolContext, entityName: string, fetchImp
     return {
       findingId: ctx.finding.id,
       at: new Date().toISOString(),
-      engine: { ...liveBadge(model, 'Gemini memilih alat; ringkasan disusun ulang secara deterministik karena kutipan langkah tidak valid.'), label: 'Gemini · live (ringkasan lokal)' },
+      engine: {
+        ...liveBadge(
+          model,
+          outOfTime
+            ? 'Gemini memilih alat tetapi kehabisan waktu; ringkasan disusun secara deterministik.'
+            : 'Gemini memilih alat; ringkasan disusun ulang secara deterministik karena kutipan langkah tidak valid.',
+        ),
+        label: 'Gemini · live (ringkasan lokal)',
+      },
       steps,
       brief: composeBrief(ctx.finding, steps),
       recommendation,

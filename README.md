@@ -113,7 +113,7 @@ Every AI output carries an engine badge: **Gemini · live** (with the model id) 
 |---|---|---|---|
 | **Tax Copilot** (`/api/copilot`) | Gemini answers only from the numbered sources it is given (case data, workspace findings, rule library) and must cite them | Composes the answer from the same sources | Off-topic and prompt-injection questions are refused before any model call; citations that point at nothing are dropped; "no source" is said plainly |
 | **Case investigation** (`/api/investigate`) | Gemini function calling over 8 deterministic tools (vendor master, vendor history, tax math, supporting docs, same-day invoices, share register, extraction confidence, e-invoice UUID) | A rule-specific plan runs the same tools | Every brief line must cite tool steps that ran; uncited lines are dropped; the result is a suggestion for the maker, never a decision |
-| **Document extraction** (`/api/scan-document`) | Gemini reads the file (PDF/PNG/JPG ≤ 3 MB) and returns fields with per-field confidence; text addressed to an AI inside the document is surfaced, not followed | Values are generated from the file name and labelled as a simulation | Extraction never marks a vendor as validated |
+| **Document extraction** (`/api/scan-document`) | Gemini reads the file (PDF/PNG/JPG ≤ 3 MB) and returns fields with per-field confidence; text addressed to an AI inside the document is surfaced, not followed | Values are generated from the file name and labelled as a simulation. With a key set, a file that could not be read (too large, timeout, unreadable reply) leaves the fields empty instead of guessing | Extraction never marks a vendor as validated |
 
 The rule library (`src/data/taxCorpus.ts`) is a set of short internal summaries, marked `verified: false`; answers that rely on it say so. The model id is configurable with `GEMINI_MODEL` (default `gemini-2.5-flash`). Fraud rules, scores, the CIT engine and maker-checker always run deterministically.
 
@@ -150,7 +150,7 @@ cp .env.example .env.local
 ```bash
 npm run dev
 ```
-Open [http://localhost:3000](http://localhost:3000). The sample group loads automatically; reset it from the sidebar's database footer or the command palette.
+Open [http://localhost:3000](http://localhost:3000). The sample group loads automatically; reset it from the sidebar's database footer or the command palette (both ask for confirmation first).
 
 ---
 

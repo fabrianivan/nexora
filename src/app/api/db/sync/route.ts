@@ -15,10 +15,12 @@ import {
   isAllowedAppStateKey,
   getDatabaseStatus 
 } from '@/lib/database';
+import { crossSiteResponse, failure, isCrossSiteRequest } from '@/lib/server/guard';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
+  if (isCrossSiteRequest(request)) return crossSiteResponse();
   try {
     let body: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     try {
@@ -75,12 +77,6 @@ export async function POST(request: NextRequest) {
       databaseStatus: status,
     });
   } catch (err: unknown) {
-    return NextResponse.json(
-      {
-        error: 'Database sync failed',
-        details: err instanceof Error ? err.message : String(err),
-      },
-      { status: 500 }
-    );
+    return failure('Database sync failed', err);
   }
 }

@@ -60,16 +60,17 @@ export function BulkImportDialog({ open, onClose }: { open: boolean; onClose: ()
   const commit = () => {
     if (!parsed || !parsed.validDocs.length) return;
     const docsToAdd = parsed.validDocs;
-    ws.updateCompliance((s) => ({ ...s, documents: [...docsToAdd, ...s.documents] }));
+    const reversed = ws.changeDocuments((docs) => [...docsToAdd, ...docs]);
+    const reversedNote = reversed ? ` ${reversed} koreksi fiskal dari kasus yang berubah dikeluarkan dari rekonsiliasi.` : '';
     ws.logAudit(
       'BULK_IMPORT_DOCUMENTS',
       `${docsToAdd.length} dokumen · ${entity.legalName}`,
-      `Impor massal CSV (${country}); memicu ${newFindingsPreview.length} temuan risiko baru.`,
+      `Impor massal CSV (${country}); memicu ${newFindingsPreview.length} temuan risiko baru.${reversedNote}`,
     );
     ui.toast(
-      newFindingsPreview.length
+      `${newFindingsPreview.length
         ? `${docsToAdd.length} dokumen diimpor — ${newFindingsPreview.length} temuan risiko baru terdeteksi.`
-        : `${docsToAdd.length} dokumen diimpor tanpa temuan baru.`,
+        : `${docsToAdd.length} dokumen diimpor tanpa temuan baru.`}${reversedNote}`,
       newFindingsPreview.length ? 'warning' : 'success',
       newFindingsPreview.length ? { label: 'Buka Kasus', onClick: () => router.push('/cases') } : undefined,
     );

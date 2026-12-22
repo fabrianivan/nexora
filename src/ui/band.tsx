@@ -76,14 +76,14 @@ export function ComplianceRing({
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg viewBox="0 0 96 96" className="size-full -rotate-90" role="img" aria-label={label ?? `${value} dari ${max}`}>
-        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--color-line)" strokeWidth="3" />
+        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--color-line)" strokeWidth="4" />
         <circle
           cx="48"
           cy="48"
           r={radius}
           fill="none"
           stroke={stroke}
-          strokeWidth="3"
+          strokeWidth="4"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
@@ -115,7 +115,7 @@ export function BandLead({
   tone?: BandTone;
 }) {
   return (
-    <div className="flex items-center gap-5 border-b border-line py-5 pr-6 lg:border-b-0 lg:border-r">
+    <div className="flex h-full items-center gap-5 bg-subtle/45 px-5 py-5">
       {visual}
       <div className="min-w-0">
         <p className="eyebrow">{eyebrow}</p>
@@ -129,36 +129,49 @@ export function BandLead({
   );
 }
 
+/** Width of one character of a figure, in em. Tabular lining digits in the
+    serif run close to half an em; the margin covers "Rp", signs and separators. */
+const FIGURE_EM = 0.52;
+const MONO_EM = 0.62;
+
 function BandCell({ metric, cellClassName }: { metric: BandMetric; cellClassName?: string }) {
   const interactive = Boolean(metric.href || metric.onClick);
-  // Full Rupiah amounts are long; step the figure down so it never wraps.
   const text = typeof metric.value === 'string' || typeof metric.value === 'number' ? String(metric.value) : '';
-  const size = text.length > 15 ? 'text-[22px]' : text.length > 11 ? 'text-[27px]' : 'text-[34px]';
+  // Fit the figure to its own column. 100cqw is the width of the wrapper below,
+  // so a full Rupiah amount steps down instead of running into its neighbour.
+  const fit = text
+    ? `clamp(14px, ${(100 / (text.length * (metric.mono ? MONO_EM : FIGURE_EM))).toFixed(2)}cqw, 34px)`
+    : undefined;
   const body = (
     <>
       {/* Labels wrap rather than truncate; the subgrid keeps the figures on a
           shared baseline even when one column needs a second line. */}
       <span className={cn('eyebrow block text-pretty', interactive && 'pr-5')}>{metric.label}</span>
-      <span
-        className={cn(
-          'mt-1.5',
-          metric.compact ? 'text-[15px] leading-6 font-medium truncate' : cn('figure leading-[1.15] whitespace-nowrap', size),
-          metric.mono && 'font-mono',
-          metric.tone ? VALUE_TONE[metric.tone] : 'text-ink',
-        )}
-      >
-        {metric.value}
+      <span className="@container mt-1.5 block min-w-0">
+        <span
+          className={cn(
+            'block',
+            metric.compact
+              ? 'text-[15px] leading-6 font-medium truncate'
+              : cn('figure leading-[1.15]', fit ? 'whitespace-nowrap' : 'text-[30px]'),
+            metric.mono && 'font-mono',
+            metric.tone ? VALUE_TONE[metric.tone] : 'text-ink',
+          )}
+          style={!metric.compact && fit ? { fontSize: fit } : undefined}
+        >
+          {metric.value}
+        </span>
       </span>
-      {metric.detail && <span className="mt-1 line-clamp-2 text-xs leading-5 text-ink-3">{metric.detail}</span>}
+      {metric.detail && <span className="mt-1 line-clamp-2 text-xs leading-5 text-ink-3 [overflow-wrap:anywhere]">{metric.detail}</span>}
       {interactive && (
-        <ArrowUpRight className="absolute right-4 top-5 size-3.5 text-ink-4 transition-colors group-hover:text-ink" />
+        <ArrowUpRight className="absolute right-4 top-5 size-3.5 text-ink-4 transition-all group-hover:text-brand-700 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       )}
     </>
   );
 
   const shell = cn(
-    'group relative flex min-w-0 flex-col justify-start py-5 pr-5 sm:pl-5 sm:first:pl-0',
-    interactive && 'text-left transition-colors hover:bg-subtle',
+    'group relative flex min-w-0 flex-col justify-start border-line px-5 py-5',
+    interactive && 'text-left transition-colors hover:bg-cream/55',
     cellClassName,
   );
 
@@ -179,6 +192,67 @@ function BandCell({ metric, cellClassName }: { metric: BandMetric; cellClassName
   return <div className={shell}>{body}</div>;
 }
 
+/* Breakpoints below are container widths, not viewport widths. The strip sits
+   beside a 252px sidebar and inside a capped column, so the viewport says
+   little about the room it has: at a 1024px window it gets under 700px.
+
+   `side`  — strip width at which the lead moves beside the figures.
+   `grid`  — columns of the figures, by the width left for them.
+   `cell`  — each cell spans three subgrid rows (label, figure, detail), so a
+             label that needs two lines never knocks its neighbours' figures
+             out of line.
+   `edges` — hairlines per cell; they change sides as the columns do. */
+type BandLayout = { side: string; leadEdge: string; grid: string; cell: string; edges: string[] };
+
+const STACKED: BandLayout = {
+  side: '@min-[560px]:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]',
+  leadEdge: 'border-b @min-[560px]:border-b-0 @min-[560px]:border-r',
+  grid: '',
+  cell: '',
+  edges: [''],
+};
+
+const TWO: BandLayout = {
+  side: '@min-[740px]:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]',
+  leadEdge: 'border-b @min-[740px]:border-b-0 @min-[740px]:border-r',
+  grid: '@min-[380px]:grid-cols-2',
+  cell: '@min-[380px]:grid @min-[380px]:grid-cols-1 @min-[380px]:grid-rows-subgrid @min-[380px]:row-span-3 @min-[380px]:content-start',
+  edges: ['', 'border-t @min-[380px]:border-t-0 @min-[380px]:border-l'],
+};
+
+const THREE: BandLayout = {
+  side: '@min-[920px]:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]',
+  leadEdge: 'border-b @min-[920px]:border-b-0 @min-[920px]:border-r',
+  grid: '@min-[540px]:grid-cols-3',
+  cell: '@min-[540px]:grid @min-[540px]:grid-cols-1 @min-[540px]:grid-rows-subgrid @min-[540px]:row-span-3 @min-[540px]:content-start',
+  edges: [
+    '',
+    'border-t @min-[540px]:border-t-0 @min-[540px]:border-l',
+    'border-t @min-[540px]:border-t-0 @min-[540px]:border-l',
+  ],
+};
+
+// Four figures go 1 → 2×2 → 4 across, so each keeps room for a full amount.
+const FOUR: BandLayout = {
+  side: '@min-[1180px]:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]',
+  leadEdge: 'border-b @min-[1180px]:border-b-0 @min-[1180px]:border-r',
+  grid: '@min-[380px]:grid-cols-2 @min-[760px]:grid-cols-4',
+  cell: '@min-[380px]:grid @min-[380px]:grid-cols-1 @min-[380px]:grid-rows-subgrid @min-[380px]:row-span-3 @min-[380px]:content-start',
+  edges: [
+    '',
+    'border-t @min-[380px]:border-t-0 @min-[380px]:border-l',
+    'border-t @min-[760px]:border-t-0 @min-[760px]:border-l',
+    'border-t @min-[380px]:border-l @min-[760px]:border-t-0',
+  ],
+};
+
+function layoutFor(count: number): BandLayout {
+  if (count === 2) return TWO;
+  if (count === 3) return THREE;
+  if (count === 4) return FOUR;
+  return STACKED;
+}
+
 export function MetricBand({
   label,
   lead,
@@ -196,36 +270,26 @@ export function MetricBand({
   /** Accepted for compatibility; ignored. */
   variant?: BandVariant;
 }) {
-  // Each cell spans three subgrid rows — label, figure, detail — so a label
-  // that needs two lines never knocks its neighbours' figures out of line.
-  const layout =
-    metrics.length >= 4
-      ? {
-          cols: 'divide-y md:divide-y-0 md:grid-cols-4 md:divide-x md:grid-rows-[auto_auto_auto]',
-          cell: 'md:grid md:grid-rows-subgrid md:row-span-3 md:content-start',
-        }
-      : metrics.length === 3
-        ? {
-            cols: 'divide-y sm:divide-y-0 sm:grid-cols-3 sm:divide-x sm:grid-rows-[auto_auto_auto]',
-            cell: 'sm:grid sm:grid-rows-subgrid sm:row-span-3 sm:content-start',
-          }
-        : metrics.length === 2
-          ? {
-              cols: 'divide-y sm:divide-y-0 sm:grid-cols-2 sm:divide-x sm:grid-rows-[auto_auto_auto]',
-              cell: 'sm:grid sm:grid-rows-subgrid sm:row-span-3 sm:content-start',
-            }
-          : { cols: '', cell: '' };
+  const layout = layoutFor(metrics.length);
   return (
-    <section aria-label={label} className={cn('border-t-2 border-ink border-b border-b-line', className)}>
-      <div className={cn('grid', lead ? 'lg:grid-cols-[minmax(280px,340px)_1fr]' : undefined)}>
-        {lead}
-        <div className={cn('grid divide-line', layout.cols, lead ? 'lg:[&>*:first-child]:pl-5' : undefined)}>
-          {metrics.map((m, i) => (
-            <BandCell key={i} metric={m} cellClassName={layout.cell} />
-          ))}
+    <section
+      aria-label={label}
+      className={cn('@container relative rounded-xl border border-line bg-surface shadow-card overflow-hidden', className)}
+    >
+      <div aria-hidden className="h-[3px] w-full bg-brand-700 flex">
+        <span className="w-24 h-full bg-accent-500" />
+      </div>
+      <div className={cn('grid', lead ? layout.side : undefined)}>
+        {lead && <div className={cn('grid border-line', layout.leadEdge)}>{lead}</div>}
+        <div className="@container min-w-0">
+          <div className={cn('grid', layout.grid)}>
+            {metrics.map((m, i) => (
+              <BandCell key={i} metric={m} cellClassName={cn(layout.cell, layout.edges[i] ?? 'border-t')} />
+            ))}
+          </div>
         </div>
       </div>
-      {footnote && <div className="border-t border-line py-2.5 text-[11px] text-ink-3">{footnote}</div>}
+      {footnote && <div className="border-t border-line bg-subtle/50 px-5 py-2.5 text-[11px] text-ink-3">{footnote}</div>}
     </section>
   );
 }

@@ -12,6 +12,7 @@ import { computeCit, FACILITY, fiscalOf, RETURN_FORM, STANDARD_RATE, type Credit
 import { isUnresolved } from '@/lib/compliance';
 import { reconcileIndirectTaxByMonth } from '@/lib/vatReconciliation';
 import { money, pct } from '@/lib/format';
+import { vatDueDate } from '@/lib/schedule';
 import {
   Badge,
   BandLead,
@@ -354,9 +355,7 @@ function VatTab() {
       ui.toast('Tidak ada kurang bayar pajak tidak langsung untuk dijadwalkan.', 'info');
       return;
     }
-    const now = new Date();
-    const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, country === 'ID' ? 28 : 30));
-    const dueDate = nextMonth.toISOString().slice(0, 10);
+    const dueDate = vatDueDate(last.month, country === 'ID' ? 28 : 30);
     const id = `PAY-${entity.id}-VAT-${Date.now().toString(36).toUpperCase()}`;
     const taxType = `${vatName} Kurang Bayar Masa ${shortMonth(last.month)}`;
     ws.setPayments([

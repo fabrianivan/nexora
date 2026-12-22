@@ -1129,7 +1129,8 @@ export function analyzeTaxPosition({
     const rev = reviewOf(f.id);
     if (rev.status !== 'confirmed') return false;
     const marker = `[${f.id}]`;
-    return !rev.correctionApplied && !isCorrectionReflected(items, f.correction, marker);
+    // The flag is no proof: a flagged correction that the reconciliation lost still has to be applied.
+    return !isCorrectionReflected(items, f.correction, marker);
   });
 
   const totalCorrectionAmount = pendingFindings.reduce((s, f) => s + (f.correction?.amount ?? 0), 0);

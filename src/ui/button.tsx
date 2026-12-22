@@ -4,25 +4,27 @@ import React from 'react';
 import Link from 'next/link';
 import { cn } from './cn';
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle' | 'dark';
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle' | 'dark' | 'cream' | 'accent';
 type Size = 'xs' | 'sm' | 'md' | 'lg';
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    'bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800 disabled:bg-brand-300',
+    'bg-brand-700 text-cream shadow-brand hover:bg-brand-800 active:bg-brand-900 disabled:bg-brand-300 disabled:shadow-none',
   secondary:
-    'bg-surface text-ink border border-line-strong hover:border-ink-3 hover:bg-subtle disabled:text-ink-4',
-  ghost: 'text-ink-2 hover:bg-muted hover:text-ink disabled:text-ink-4',
-  subtle: 'bg-brand-50 text-brand-700 hover:bg-brand-100 disabled:opacity-60',
-  danger: 'bg-danger-600 text-white hover:bg-danger-700 disabled:opacity-60',
-  dark: 'bg-ink text-canvas hover:bg-ink-2 disabled:opacity-60',
+    'bg-surface text-ink border border-line-strong shadow-xs hover:border-brand-400 hover:bg-subtle disabled:text-ink-4',
+  ghost: 'text-ink-2 hover:bg-muted/80 hover:text-ink disabled:text-ink-4',
+  subtle: 'bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200/70 hover:bg-brand-100 disabled:opacity-60',
+  danger: 'bg-danger-600 text-white shadow-xs hover:bg-danger-700 disabled:opacity-60',
+  dark: 'bg-ink text-cream shadow-xs hover:bg-ink-2 disabled:opacity-60',
+  cream: 'bg-cream text-brand-800 shadow-sm hover:bg-white active:bg-cream/90 disabled:opacity-60',
+  accent: 'bg-accent-400 text-brand-900 font-semibold shadow-sm hover:bg-[#f7b13c] active:bg-accent-500 disabled:opacity-60',
 };
 
 const SIZES: Record<Size, string> = {
-  xs: 'h-7 px-2 text-xs gap-1 rounded-md',
-  sm: 'h-8 px-3 text-[13px] gap-1.5 rounded-md',
-  md: 'h-9 px-4 text-sm gap-2 rounded-md',
-  lg: 'h-11 px-5 text-[15px] gap-2 rounded-md',
+  xs: 'h-7 px-2.5 text-xs gap-1 rounded-md',
+  sm: 'h-8 px-3 text-[13px] gap-1.5 rounded-lg',
+  md: 'h-9 px-4 text-sm gap-2 rounded-lg',
+  lg: 'h-11 px-5 text-[15px] gap-2 rounded-lg',
 };
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {

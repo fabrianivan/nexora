@@ -136,6 +136,39 @@ export function roleDefFor(roleId: WorkspaceRoleId): RoleDefinition {
   return ROLE_DEFS.find((r) => r.id === roleId) ?? ROLE_DEFS[5];
 }
 
+/** A member who may look but not change anything: no role yet, or the view-only role. */
+export function isViewOnlyMember(member: Pick<TeamMember, 'roleId' | 'status'>): boolean {
+  return member.roleId === 'view_only' || member.status === 'waiting';
+}
+
+/**
+ * The demo persona whose scope a member works in. The role decides; a stored
+ * persona id is only a fallback, because an invited member has none and used to
+ * inherit whichever persona the browser had open, a Group CEO by default.
+ */
+export function personaIdForMember(member: Pick<TeamMember, 'roleId' | 'personaId'>): string | undefined {
+  return roleDefFor(member.roleId).personaId ?? member.personaId;
+}
+
+/**
+ * Who is signed in. A member chosen at sign-in or sign-up wins. Without one
+ * the demo role switcher decides, and the member is whoever its persona stands for.
+ */
+export function resolveActiveMember(members: TeamMember[], memberId: string | null, personaId: string): TeamMember {
+  return (memberId ? members.find((m) => m.id === memberId) : undefined) ?? members.find((m) => m.personaId === personaId) ?? members[0];
+}
+
+/**
+ * The id a member signs maker-checker decisions with. The first member holding
+ * a persona is the person that persona stands for and keeps its id, so what
+ * was recorded under the persona stays theirs. Anyone else with the same role
+ * is another person and signs with their own id: sharing the persona's id made
+ * two people one, so neither could check the other's proposal.
+ */
+export function actorIdFor(members: TeamMember[], member: TeamMember, personaId: string): string {
+  return members.find((m) => m.personaId === personaId)?.id === member.id ? personaId : member.id;
+}
+
 export function initialsForName(name: string): string {
   const cleaned = name
     .replace(/^(Ir\.|Dr\.|H\.|Hj\.)\s+/i, '')

@@ -80,3 +80,35 @@ export interface ScanResult {
   /** Text in the document that reads like instructions to an AI. Ignored, but surfaced. */
   hiddenInstructions: string[];
 }
+
+/**
+ * Reads an amount the way it is printed in the document's country. Indonesia
+ * writes 28.500.000,00 where the others write 28,500,000.00, so "28.500" is
+ * twenty-eight thousand five hundred in one and 28.5 in the other.
+ *
+ * - Both marks present: the last one is the decimal mark.
+ * - One mark, repeated: thousands separators.
+ * - One mark, once: a decimal mark, unless it is the country's thousands mark
+ *   and groups by three ("28.500" in Indonesia). "28500000.00" stays a decimal
+ *   everywhere, which is what a model returns when it normalises the number.
+ */
+export function parseAmount(text: string, country: 'ID' | 'SG' | 'MY' | 'US'): number | undefined {
+  const cleaned = text.replace(/[^\d.,-]/g, '');
+  if (!/\d/.test(cleaned) || cleaned.includes('-')) return undefined;
+  const lastDot = cleaned.lastIndexOf('.');
+  const lastComma = cleaned.lastIndexOf(',');
+  let decimal: '.' | ',' | null = null;
+  if (lastDot >= 0 && lastComma >= 0) {
+    decimal = lastDot > lastComma ? '.' : ',';
+  } else if (lastDot >= 0 || lastComma >= 0) {
+    const mark = lastDot >= 0 ? '.' : ',';
+    const groups = cleaned.split(mark);
+    const localDecimal = country === 'ID' ? ',' : '.';
+    const groupsByThree = groups[0].length >= 1 && groups[0].length <= 3 && groups.slice(1).every((g) => g.length === 3);
+    if (groups.length === 2 && (mark === localDecimal || !groupsByThree)) decimal = mark;
+  }
+  const decimalAt = decimal ? cleaned.lastIndexOf(decimal) : -1;
+  const normalized = [...cleaned].map((ch, i) => (/\d/.test(ch) ? ch : i === decimalAt ? '.' : '')).join('');
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : undefined;
+}

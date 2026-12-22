@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { workspaceSchema } from '@/lib/domain';
 import { workspaceRepository } from '@/lib/mysql';
+import { crossSiteResponse, failure, isCrossSiteRequest } from '@/lib/server/guard';
 
 export const runtime = 'nodejs';
 
@@ -12,14 +13,12 @@ export async function GET() {
       storageType: workspaceRepository.isLive() ? 'mysql' : 'memory_fallback' 
     });
   } catch (err: unknown) {
-    return Response.json({ 
-      error: 'Workspace tidak dapat dimuat.', 
-      details: err instanceof Error ? err.message : String(err) 
-    }, { status: 500 });
+    return failure('Workspace tidak dapat dimuat.', err);
   }
 }
 
 export async function PUT(request: NextRequest) {
+  if (isCrossSiteRequest(request)) return crossSiteResponse();
   const reader = request.body?.getReader();
   if (!reader) return Response.json({ error: 'Request body kosong.' }, { status: 400 });
   const chunks: Uint8Array[] = [];
@@ -52,9 +51,6 @@ export async function PUT(request: NextRequest) {
       storageType: workspaceRepository.isLive() ? 'mysql' : 'memory_fallback' 
     });
   } catch (err: unknown) {
-    return Response.json({ 
-      error: 'Penyimpanan workspace gagal.', 
-      details: err instanceof Error ? err.message : String(err) 
-    }, { status: 500 });
+    return failure('Penyimpanan workspace gagal.', err);
   }
 }
